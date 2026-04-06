@@ -307,6 +307,101 @@ The different timeout values per class are why separate instances are required. 
 
 ## 5. Adaptive rate limiting — planned evolution
 
+### 5.0 Industry patterns this design is based on
+
+The adaptive rate limiter described in this section is a direct application of two well-established industry patterns: **AIMD congestion control** and **concurrency-based adaptive throttling**. Understanding these patterns and where they are used in production systems provides the theoretical foundation for the design choices made here.
+
+---
+
+**AIMD — Additive Increase / Multiplicative Decrease**
+
+*What it is*
+
+AIMD is the core algorithm of TCP congestion control, standardised in RFC 5681. It governs how a sender probes for available network bandwidth without a central coordinator:
+
+- When the network is healthy (no packet loss detected): increase the sending rate by a fixed additive amount per round-trip time (slow, linear probe)
+- When congestion is detected (packet loss or ECN signal): cut the sending rate by a multiplicative factor (aggressive, fast backoff)
+
+The asymmetry — slow up, fast down — is deliberate. The fast decrease ensures the system backs off quickly when a bottleneck is reached. The slow increase ensures exploration of available capacity does not cause a new overload immediately after recovery.
+
+*Why it works without coordination*
+
+Each TCP sender makes independent decisions based on locally observed signals (its own packet loss and RTT). There is no central coordinator. Multiple senders hitting the same bottleneck all detect the same congestion signal independently and all back off independently. The aggregate effect is that total load converges to the bottleneck capacity without any sender knowing what the others are doing. This is the same property that makes the adaptive rate limiter viable without Redis: all pods observe the same vendor signals and converge independently.
+
+*Production examples*
+
+- **TCP/IP itself**: every HTTP, gRPC, and database connection in every production system uses AIMD at the transport layer
+- **QUIC** (used by HTTP/3, Google services, Cloudflare): implements AIMD-based congestion control (CUBIC or BBR variant) at the application layer
+- **Google BBR (Bottleneck Bandwidth and RTT)**: a more sophisticated congestion control algorithm deployed in Google's production infrastructure since 2016, using bandwidth and RTT measurements rather than packet loss as the congestion signal — closer in spirit to this design's latency-based stress detection
+
+---
+
+**Adaptive throttling / client-side throttling**
+
+*What it is*
+
+Described in Google's Site Reliability Engineering book (Chapter 21 — Handling Overload) as a pattern for protecting backends from overload in distributed systems. The core idea: instead of the server enforcing rate limits reactively (after receiving the request), the client self-limits based on observed request success rates. Google's formulation uses the ratio of accepted requests to total requests over a sliding window to compute a throttle probability:
+
+```
+throttle_probability = max(0, (requests - K × accepts) / (requests + 1))
+```
+
+Where K is a tuning factor (typically 2) that controls how aggressively the client throttles. When the backend is healthy (accepts ≈ requests), throttle_probability ≈ 0. When the backend starts rejecting (accepts << requests), throttle_probability rises and the client pre-emptively drops requests before sending them, reducing load on the backend.
+
+*Why this matters for this design*
+
+The adaptive rate limiter in this project applies the same principle: the router (client) observes vendor (server) health and self-limits before the vendor is overwhelmed. The vendor never needs to implement explicit rate limiting — the client's adaptive behaviour provides the protection. This is exactly Google's client-side throttling pattern applied to a synchronous RPC context.
+
+*Production examples*
+
+- **Google's internal RPC framework (Stubby/gRPC)**: client-side throttling is used across Google's production services to prevent cascading failures during traffic spikes. Described in the SRE book as standard practice for high-QPS services
+- **Amazon's internal services**: AWS describes similar client-side backoff and throttling patterns in their builders library documentation
+- **Netflix Hystrix / Resilience4j**: the circuit breaker pattern is a binary version of this — it observes server health and blocks requests client-side. The adaptive rate limiter is a continuous, proportional generalisation of the same concept
+- **Envoy Proxy**: implements adaptive concurrency limiting (not rate limiting) using gradient-based control — observes upstream latency and adjusts the concurrency limit to keep latency at a target level, automatically discovering the upstream's sustainable concurrency ceiling
+
+---
+
+**Gradient-based concurrency control (Envoy / Vegas-inspired)**
+
+*What it is*
+
+TCP Vegas (a congestion control algorithm alternative to AIMD) and Envoy's adaptive concurrency filter use latency gradients rather than loss/error events as the primary signal. The algorithm measures the ratio of current latency to minimum observed latency:
+
+```
+gradient = minLatency / currentLatency
+newLimit = currentLimit × gradient + headroom
+```
+
+When latency is at its minimum (vendor healthy): gradient ≈ 1, limit stays stable or grows slowly.
+When latency rises (vendor under stress): gradient < 1, limit decreases proportionally.
+
+This is more sensitive than AIMD because it reacts to latency increases before errors or timeouts appear — the first sign of vendor stress is rising latency, not yet failures.
+
+*Relationship to this design*
+
+This design's stress detection ("latency rising, approaching slow-call threshold") is a simplified version of gradient-based control. A full implementation would compute the latency gradient and use it to drive the multiplicative decrease factor continuously, rather than using threshold-based state transitions (HEALTHY / STRESSED / CRITICAL). The gradient approach gives smoother, more proportional throttling but requires careful minimum-latency tracking to avoid false signals from cold starts or measurement noise.
+
+*Production examples*
+
+- **Envoy Proxy adaptive concurrency filter**: deployed in production at Lyft, AWS App Mesh, and other Envoy-based service meshes. Uses the gradient algorithm to automatically tune concurrency limits per upstream cluster
+- **Netflix concurrency limiters library** (`concurrency-limits`): open-source library implementing Vegas, Gradient, and AIMD-based concurrency limiting for gRPC and other transports. Used in Netflix's production services
+
+---
+
+**Summary: which patterns this design uses**
+
+| Aspect | Pattern | Source |
+|---|---|---|
+| Slow probe up, fast backoff | AIMD | TCP RFC 5681, Google BBR |
+| Client self-limits based on observed server health | Client-side throttling | Google SRE book Ch. 21 |
+| Latency as early stress signal | Gradient / Vegas-inspired | Envoy adaptive concurrency, TCP Vegas |
+| Priority shedding (B before A) | Weighted fair queueing + admission priority | Standard QoS / traffic engineering |
+| CB as hard backstop behind adaptive limiter | Defence in depth | Standard resilience4j / microservices pattern |
+
+The adaptive rate limiter in this project is not a novel invention. It is a well-understood composition of these patterns applied to the specific context of a synchronous HTTP routing layer with two traffic classes of different priority.
+
+---
+
 ### 5.1 The limitation of static rate limiting
 
 The static rate limiter has a fundamental problem: it is configured based on assumed vendor capacity, not observed vendor capacity. The vendor's actual sustainable throughput may be higher or lower than the configured limit, and it may change over time due to vendor-side scaling, degradation, or time-of-day effects.
@@ -448,6 +543,267 @@ The adaptive rate limiter replaces `FixedRateLimiterService` with an `AdaptiveRa
 The CB event listener (`CircuitBreaker.EventPublisher`) drives immediate rate drops on CB state transitions, without waiting for the next feedback loop iteration.
 
 The existing 4-instance (vendor, class) key structure, Micrometer metrics, and `application.yml` configuration remain unchanged. The adaptive limiter is a drop-in replacement for `FixedRateLimiterService` at the `DownstreamService` call site.
+
+---
+
+## 5.7 Transition plan: fixed rate limiter → adaptive rate limiter
+
+This plan describes the complete sequence of changes required to replace `FixedRateLimiterService` with `AdaptiveRateLimiterService`. The plan is structured in four phases to allow safe incremental delivery with observable verification at each step.
+
+---
+
+### Phase 1 — Observability foundation (prerequisite for all other phases)
+
+Before writing any adaptive logic, the feedback loop's input signals must be available with sufficient resolution. This phase adds nothing to the resilience model — it only improves metric granularity so phase 2 has reliable data to work with.
+
+**Code changes**
+
+`DownstreamMetricsRegistry` currently records `vendor_call_latency_ms` as a Micrometer summary (quantile timer). Add a sliding-window average and a short-window (last 5 seconds) p95 that the feedback loop can read programmatically without going through Prometheus. These are in-process computed values, not new Prometheus metrics.
+
+Specifically, add per (vendor, class) key:
+- `LatencyTracker` — a circular buffer of the last N call durations (e.g. last 100 calls), exposing `p95()` and `mean()` methods
+- `ErrorRateTracker` — a sliding window count of successes and failures over the last N calls, exposing `errorRate()` as a fraction 0–1
+
+These two trackers are the feedback loop's primary inputs. They must be updated on every call completion inside `DownstreamClientSupport.execute()`, alongside the existing Micrometer counter increments.
+
+Also add per vendor (not per class) a `VendorHealthAggregator` that merges the A and B trackers for the same vendor into a combined vendor-level health signal. This is the signal used for the asymmetric shedding decision (shed B before A).
+
+**Metric changes**
+
+Add one new Prometheus gauge per (vendor, class):
+```
+adaptive_rate_limit_signal{vendor, trafficClass}   // current vendor health score 0.0–1.0
+```
+This is the normalised health signal the feedback loop computes. Exposing it before the adaptive limiter is implemented allows you to observe what the feedback loop would do without it yet acting. Value interpretation: 1.0 = fully healthy, 0.0 = fully degraded.
+
+**Dashboard changes**
+
+Add one new panel to Grafana: **Vendor Health Signal** — time series, `adaptive_rate_limit_signal` by (vendor, class). This panel has no operational significance yet but establishes a baseline of what "healthy" looks like before any adaptive behaviour is introduced. It will later be the primary panel for understanding adaptive limiter decisions.
+
+**Load test changes**
+
+None in this phase. Run Scenario 3 (latency degradation) and Scenario 4 (error rate spike) after deploying phase 1 and verify the health signal panel drops correctly during fault injection and recovers cleanly. This is the acceptance criterion for phase 1.
+
+**Documentation updates**
+
+Update section 9.5 (metric reference) to include `adaptive_rate_limit_signal`. Note it as a phase 1 observability metric, distinct from the `adaptive_rate_limit_current` gauge that will appear in phase 2.
+
+---
+
+### Phase 2 — AdaptiveRateLimiterService (core implementation, shadow mode)
+
+Implement the adaptive rate limiter but run it in **shadow mode** alongside the existing `FixedRateLimiterService`. In shadow mode, the adaptive limiter computes what rate it would set but does not yet enforce it. All admission decisions still go through the fixed limiter. This allows the adaptive logic to be observed and tuned before it affects production traffic.
+
+**Code changes**
+
+Create `com.example.router.ratelimit.AdaptiveRateLimiterService`:
+
+```
+AdaptiveRateLimiterService
+  ├── Map<String, AtomicDouble> currentRate      // current adaptive rate per (vendor, class) key
+  ├── Map<String, Bucket> buckets                // reconstructed when rate changes
+  ├── VendorHealthAggregator healthAggregator    // per-vendor combined health signal
+  ├── CircuitBreakerRegistry cbRegistry          // CB state listener
+  ├── ScheduledExecutorService feedbackExecutor  // runs the control loop
+  └── AdaptiveRateLimiterProperties properties   // tuning parameters from application.yml
+```
+
+The feedback loop runs every `feedbackIntervalMs` (configurable, default 500ms) and executes:
+
+```
+for each vendor (V1, V2):
+    health = healthAggregator.getVendorHealth(vendor)   // 0.0–1.0
+
+    if health >= HEALTHY_THRESHOLD (e.g. 0.85):
+        increase(vendor-A rate, additiveIncrementRps)
+        increase(vendor-B rate, additiveIncrementRps)
+
+    else if health >= STRESSED_THRESHOLD (e.g. 0.50):
+        decrease(vendor-B rate, × decreaseFactor)       // shed B first
+        if vendor-B rate < MIN_B_RPS:
+            decrease(vendor-A rate, × decreaseFactor)   // only then shed A
+
+    else:  // health < STRESSED_THRESHOLD or CB is OPEN
+        set(vendor-B rate, 0)
+        set(vendor-A rate, 0)
+
+    clamp rates to configured floor and ceiling:
+        vendor-A rate in [minARps, maxARps]
+        vendor-B rate in [minBRps, maxBRps]
+
+    log rate decisions at DEBUG level
+```
+
+Register a `CircuitBreaker.EventPublisher` listener for each CB instance. On `onStateTransition` to OPEN: immediately set the corresponding vendor's A and B rates to 0 without waiting for the next feedback loop tick. On `onStateTransition` to CLOSED: begin additive increase from `recoveryFloorRps` (configurable).
+
+Add `AdaptiveRateLimiterProperties` as a `@ConfigurationProperties` record:
+
+```yaml
+router:
+  adaptive-rate-limiter:
+    enabled: false                  # shadow mode in phase 2; true in phase 3
+    feedback-interval-ms: 500
+    additive-increment-rps: 2
+    decrease-factor: 0.6
+    healthy-threshold: 0.85
+    stressed-threshold: 0.50
+    recovery-floor-rps: 5
+    min-a-rps: 10                   # floor — never throttle A below this
+    min-b-rps: 0                    # B can be fully shed
+    max-a-rps: 160                  # ceiling — never exceed this regardless of health
+    max-b-rps: 40
+```
+
+In shadow mode (`enabled: false`), `AdaptiveRateLimiterService` computes rates and emits metrics but `DownstreamService` still calls `FixedRateLimiterService.tryConsume()` for admission decisions.
+
+**Metric changes**
+
+Add per (vendor, class):
+```
+adaptive_rate_limit_current{vendor, trafficClass}   // what the adaptive limiter would set
+adaptive_rate_limit_decision{vendor, trafficClass}  // INCREASE / DECREASE_B / DECREASE_A / ZERO (label)
+```
+
+`adaptive_rate_limit_decision` is a gauge where the value encodes the last decision: 1=INCREASE, 0=STABLE, -1=DECREASE_B, -2=DECREASE_A, -3=ZERO. This lets the dashboard show what the limiter is doing without reading log files.
+
+**Dashboard changes**
+
+Add a new **Adaptive Rate Limiter** row to Grafana with three panels:
+
+- **Adaptive Rate — Current vs Fixed** (dual time series): `adaptive_rate_limit_current` (what adaptive would set) overlaid with horizontal reference lines at the fixed static values. Shows divergence between adaptive and static — the size of this divergence is the argument for or against switching.
+- **Adaptive Decision** (time series): `adaptive_rate_limit_decision` per (vendor, class). Shows INCREASE/DECREASE/ZERO transitions as a step function. Useful for correlating decisions with vendor health events.
+- **Vendor Health Signal** (moved from phase 1 panel into this row for context): `adaptive_rate_limit_signal` per vendor.
+
+**Load test changes**
+
+Run all six scenarios with phase 2 deployed. For each scenario, verify:
+- The health signal panel drops and recovers correctly
+- The adaptive rate panel shows the limiter would decrease B before A under V1 stress
+- The adaptive rate panel shows the limiter would increase rates during recovery
+- The fixed limiter panel shows no change (shadow mode — no actual behaviour change)
+
+Add a new **Scenario 7 — Adaptive Limiter Shadow Validation**: extend Scenario 3 (latency degradation) with a longer observation window and annotate expected adaptive limiter decisions at each phase transition. This is a documentation-and-observation scenario, not a pass/fail load test. It generates the evidence needed to tune `decrease-factor`, `additive-increment-rps`, and thresholds before enabling.
+
+**Documentation updates**
+
+Update `application.yml` with the new `router.adaptive-rate-limiter` stanza and document each parameter. Update section 5.7 (this section) to reflect shadow mode as a distinct phase. Update section 9.5 with new metrics.
+
+---
+
+### Phase 3 — Enable adaptive limiter, keep fixed as fallback
+
+Flip `adaptive-rate-limiter.enabled: true`. `DownstreamService` now calls `AdaptiveRateLimiterService.tryConsume()` for admission decisions instead of `FixedRateLimiterService`. The fixed limiter remains in the codebase and can be restored with a config change and restart — no code rollback required.
+
+**Code changes**
+
+`DownstreamService.route()` changes its injection to use a common interface:
+
+```java
+public interface RateLimiterService {
+    boolean tryConsume(VendorType vendor, ServiceType trafficClass);
+}
+```
+
+Both `FixedRateLimiterService` and `AdaptiveRateLimiterService` implement this interface. A `@ConditionalOnProperty(name = "router.adaptive-rate-limiter.enabled", havingValue = "true")` annotation on `AdaptiveRateLimiterService` and `havingValue = "false"` on `FixedRateLimiterService` (or a `@Primary` switch) controls which implementation is active at startup. No changes to `DownstreamService` call sites beyond the interface injection.
+
+Also remove the `shadow mode` conditional from `AdaptiveRateLimiterService` — when enabled it both computes and enforces.
+
+**Metric changes**
+
+Add:
+```
+adaptive_rate_limit_denied{vendor, trafficClass}   // denials from the adaptive limiter
+```
+This replaces `token_denied_total` as the primary denial metric when the adaptive limiter is active. Keep `token_denied_total` emitted by both implementations under the same metric name for dashboard compatibility — `FixedRateLimiterService` already emits it, `AdaptiveRateLimiterService` emits it using the same `METRIC_TOKEN_DENIED` constant.
+
+**Dashboard changes**
+
+The existing **Rate Limiter — Denials per (Vendor, Class)** panel requires no changes — it queries `token_denied_total` which both implementations emit. The new **Adaptive Rate Limiter** row added in phase 2 now shows real enforcement data rather than shadow projections.
+
+Update the panel descriptions of the Rate Limiter denial panel and the Outcome Distribution panel to note that denials are now driven by the adaptive limiter, not a static threshold.
+
+Remove the "shadow mode" labels from the Adaptive Rate Limiter row panels.
+
+**Load test changes**
+
+Re-run all six scenarios. The acceptance criteria change:
+
+- Scenario 2 (rate limit overload): denials should now appear on both V1-A and V2-A (adaptive limiter converges toward the vendor's sustainable rate). The static fixed rate denials were only on V1-A — the adaptive limiter will also limit V2-A once it discovers V2's actual capacity ceiling.
+- Scenario 3 (latency degradation): the CB should trip later or not at all — the adaptive limiter should reduce V1-A and V1-B rates before the CB sliding window fills. If the CB still trips, the `decrease-factor` or `stressed-threshold` needs tuning.
+- Scenario 4 (error rate spike): similar — the adaptive limiter should begin reducing rates before the CB opens.
+- Scenarios 1, 5, 6: behaviour should be identical to the fixed limiter baseline. No spurious denials at normal load.
+
+Add **Scenario 8 — Adaptive Discovery**: run 120 seconds of baseline load with no injected faults. Observe `adaptive_rate_limit_current` increase over time as the limiter probes for more capacity. Verify rates stabilise near actual vendor capacity (emulator default is healthy, so rates should climb to the configured ceiling). This scenario demonstrates the capacity discovery property.
+
+**Documentation updates**
+
+Update section 6 (end-to-end request lifecycle) to replace `FixedRateLimiterService.tryConsume()` references with `RateLimiterService.tryConsume()`. Add a note that the active implementation is controlled by `router.adaptive-rate-limiter.enabled`.
+
+Update CLAUDE.md to note the new `RateLimiterService` interface and the two implementations.
+
+---
+
+### Phase 4 — Remove fixed rate limiter
+
+Once phase 3 has been running stably across all load scenarios and the adaptive limiter's behaviour is validated, remove `FixedRateLimiterService` and the `enabled` property. The interface `RateLimiterService` remains — it is the correct abstraction boundary regardless of implementation.
+
+**Code changes**
+
+- Delete `FixedRateLimiterService.java`
+- Delete `FixedRateLimiterServiceTest.java` (tests for the static implementation are no longer relevant; the adaptive limiter has its own tests)
+- Remove `router.adaptive-rate-limiter.enabled` from `AdaptiveRateLimiterProperties` and `application.yml` — it is now always active
+- Remove the `@ConditionalOnProperty` annotations
+- Remove `@Primary` or conditional bean switching
+- `AdaptiveRateLimiterService` is now the single implementation of `RateLimiterService`
+
+Also remove the `min-a-rps` and `max-a-rps` ceiling configuration — in the fully adaptive design, the ceiling is discovered dynamically, not configured statically. The floor (`min-a-rps: 10`) should remain as a safety lower bound — we never want to throttle A to zero unless the CB forces it.
+
+**Tests to add**
+
+- `AdaptiveRateLimiterServiceTest`: unit tests for the control loop logic
+  - HEALTHY state: verify rates increase by `additiveIncrementRps` per tick
+  - STRESSED state: verify B decreases before A
+  - CRITICAL state: verify both rates drop to 0
+  - CB OPEN event: verify immediate drop without waiting for next tick
+  - CB CLOSED event: verify ramp-up starts from `recoveryFloorRps`
+  - A-priority test: inject stress, verify B reaches 0 before A starts decreasing
+  - Recovery priority test: verify A increases before B during recovery
+
+- `RateLimiterServiceIntegrationTest`: replace the deleted `FixedRateLimiterServiceTest` with an integration test that wires the real Spring context and verifies `tryConsume()` denies requests when the adaptive rate is at zero and allows them when healthy.
+
+**Metric changes**
+
+Remove `token_allowed_total` and `token_denied_total` from `FixedRateLimiterService` (already gone with the class). `AdaptiveRateLimiterService` continues emitting both under the same metric names — no dashboard change required.
+
+**Dashboard changes**
+
+Update the **Rate Limiter — Denials per (Vendor, Class)** panel description to remove references to static token buckets. The panel query is unchanged.
+
+Update the **Adaptive Rate Limiter** row panel descriptions to remove "shadow mode" language. Clarify that `adaptive_rate_limit_current` is the enforced rate, not a projection.
+
+**Load test changes**
+
+No new scenarios. Re-run the full scenario suite (1–8) as a regression. Acceptance criterion: all scenarios behave identically to their phase 3 run. Any divergence indicates a regression in the adaptive limiter.
+
+**Documentation updates**
+
+- Update `resilience design v2.md` section 4.1 to fully describe the adaptive rate limiter as the current implementation, removing references to the static design as "current" and the adaptive as "planned"
+- Update section 6 (end-to-end lifecycle) to reflect that rate decisions are now driven by the adaptive control loop
+- Update section 9 (configuration reference) to replace the static rate table with the adaptive limiter parameters
+- Update CLAUDE.md to remove `FixedRateLimiterService` from the rate limit package description
+
+---
+
+### Phase summary
+
+| Phase | What changes | Behaviour change | Rollback |
+|---|---|---|---|
+| 1 — Observability | `DownstreamMetricsRegistry`, new Grafana panel | None | Remove new metrics/panel |
+| 2 — Shadow mode | `AdaptiveRateLimiterService` (compute only), new Grafana row | None | Remove new class and panels |
+| 3 — Enable | `RateLimiterService` interface, `enabled: true` | Admission decisions change | Set `enabled: false`, restart |
+| 4 — Cleanup | Delete `FixedRateLimiterService`, new tests | None | Git revert |
+
+Each phase can be delivered and observed independently. Phases 1 and 2 carry zero risk — they add observability without changing behaviour. Phase 3 is the only phase with a behaviour change, and it is reversible with a single config flag. Phase 4 is irreversible and should only proceed after phase 3 has been stable across all load scenarios.
 
 ---
 
