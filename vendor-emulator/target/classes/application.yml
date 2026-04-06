@@ -1,0 +1,18 @@
+server:
+  port: 8080
+
+emulator:
+  vendor-name: ${VENDOR_NAME:UNKNOWN}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    tags:
+      application: vendor-emulator
+
+logging:
+  level:
+    com.example.emulator: INFO

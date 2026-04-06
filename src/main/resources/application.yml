@@ -1,0 +1,124 @@
+server:
+  port: 8080
+  tomcat:
+    threads:
+      # Each in-flight request holds one Tomcat thread AND one bulkhead thread simultaneously
+      # (see DownstreamClientSupport — the blocking .get() pattern causes a thread double-spend).
+      # max must be >= 2x total bulkhead threads (v1-A:24 + v2-A:48 + v1-B:6 + v2-B:12 = 90).
+      max: 200
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,vendorConnectivity
+  metrics:
+    tags:
+      application: adaptive-traffic-router-demo
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
+router:
+  downstream:
+    timeoutMs: 500
+    connectTimeoutMs: 200
+    maxConnections: 200
+    vendors:
+      V1:
+        baseUrl: http://vendor-emulator-v1:8080
+      V2:
+        baseUrl: http://vendor-emulator-v2:8080
+  rate-limiter:
+    rps:
+      # V1 total capacity: 100 rps. V2 total capacity: 200 rps (double V1).
+      # 80% of each vendor's budget is reserved for A (latency-critical, stable demand).
+      # 20% is reserved for B (best-effort) — enough for normal B load but capped so
+      # B bursts cannot consume A's reserved vendor capacity.
+      V1:
+        A: 80
+        B: 20
+      V2:
+        A: 160
+        B: 40
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        record-exceptions:
+          - com.example.router.service.downstream.VendorHttpException
+    instances:
+      v1-A:
+        slidingWindowSize: 50
+        failureRateThreshold: 50
+        # Open if >50% of calls take >80ms (2/3 of the 120ms TimeLimiter budget).
+        slowCallDurationThreshold: 80ms
+        slowCallRateThreshold: 50
+        waitDurationInOpenState: 10s
+        # Auto-probe after 10s even if no traffic arrives (prevents stuck-OPEN on caller backoff).
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        permittedNumberOfCallsInHalfOpenState: 5
+      v2-A:
+        slidingWindowSize: 50
+        failureRateThreshold: 50
+        slowCallDurationThreshold: 80ms
+        slowCallRateThreshold: 50
+        waitDurationInOpenState: 10s
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        permittedNumberOfCallsInHalfOpenState: 5
+      v1-B:
+        slidingWindowSize: 50
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        permittedNumberOfCallsInHalfOpenState: 10
+      v2-B:
+        slidingWindowSize: 50
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        permittedNumberOfCallsInHalfOpenState: 10
+  thread-pool-bulkhead:
+    # NOTE: Bulkhead concurrency does not represent total service concurrency by itself.
+    # Each in-flight downstream call also holds one inbound Tomcat request-processing thread
+    # until the downstream result is returned or the TimeLimiter fires.
+    # Bulkhead threads and Tomcat threads are consumed in parallel — not in sequence.
+    # The effective downstream concurrency ceiling is:
+    #   min(available_tomcat_threads, sum_of_relevant_bulkhead_threads)
+    # Current total: v1-A(24) + v2-A(48) + v1-B(6) + v2-B(12) = 90 bulkhead threads.
+    # Tomcat max is 200, giving headroom for the >=2x thread spend per in-flight call.
+    instances:
+      v1-A:
+        coreThreadPoolSize: 24
+        maxThreadPoolSize: 24
+        queueCapacity: 0   # A = latency-critical, fail immediately if all threads busy
+      v2-A:
+        coreThreadPoolSize: 48
+        maxThreadPoolSize: 48
+        queueCapacity: 0   # A = latency-critical, fail immediately if all threads busy
+      v1-B:
+        coreThreadPoolSize: 6
+        maxThreadPoolSize: 6
+        queueCapacity: 100  # B = best-effort, absorb bursts with a bounded queue
+      v2-B:
+        coreThreadPoolSize: 12
+        maxThreadPoolSize: 12
+        queueCapacity: 200  # B = best-effort, absorb bursts with a bounded queue
+  timelimiter:
+    instances:
+      v1-A:
+        timeoutDuration: 120ms
+      v2-A:
+        timeoutDuration: 120ms
+      v1-B:
+        timeoutDuration: 300ms
+      v2-B:
+        timeoutDuration: 300ms

@@ -1,0 +1,4 @@
+vendor,payload
+V1,"{""user"":""b1"",""amount"":15}"
+V2,"{""user"":""b2"",""amount"":25}"
+V1,"{""user"":""b3"",""amount"":35}"

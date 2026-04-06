@@ -1,0 +1,11 @@
+# Profile for running the routing service directly on the host (outside Docker).
+# Assumes vendor emulators are running locally:
+#   mvn spring-boot:run -pl vendor-emulator -Dspring-boot.run.jvmArguments="-DVENDOR_NAME=V1" (port 8081)
+#   mvn spring-boot:run -pl vendor-emulator -Dspring-boot.run.jvmArguments="-DVENDOR_NAME=V2 -Dserver.port=8082"
+router:
+  downstream:
+    vendors:
+      V1:
+        baseUrl: http://localhost:8081
+      V2:
+        baseUrl: http://localhost:8082

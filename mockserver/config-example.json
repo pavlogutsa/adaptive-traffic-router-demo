@@ -1,0 +1,7 @@
+{
+  "downstream": "A",
+  "latencyMs": 200,
+  "errorRate": 0.1,
+  "statusCode": 200,
+  "payloadValid": true
+}

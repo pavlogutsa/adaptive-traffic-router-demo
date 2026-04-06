@@ -1,0 +1,4 @@
+vendor,payload
+V1,"{""user"":""s6-v1-a"",""amount"":10}"
+V1,"{""user"":""s6-v1-b"",""amount"":20}"
+V1,"{""user"":""s6-v1-c"",""amount"":30}"

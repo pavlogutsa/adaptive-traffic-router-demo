@@ -1,0 +1,248 @@
+{
+  "uid": "adaptive-traffic-router",
+  "title": "Adaptive Traffic Router",
+  "schemaVersion": 37,
+  "version": 2,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Incoming RPS — by Traffic Class",
+      "description": "Request arrival rate split by traffic class. A = latency-sensitive, B = best-effort. Expect roughly equal split in balanced scenarios.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "sum by (endpoint) (rate(router_request_total[1m]))",
+          "legendFormat": "{{endpoint}}"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 }
+    },
+    {
+      "id": 2,
+      "title": "Incoming Latency — p50 / p95 / p99",
+      "description": "End-to-end latency seen by callers at the router boundary. p95 and p99 spikes indicate overload, circuit-breaker delay, or slow-call accumulation.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": {
+        "defaults": { "unit": "s" }
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(http_server_requests_seconds_bucket{job=\"adaptive-traffic-router\"}[1m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket{job=\"adaptive-traffic-router\"}[1m])) by (le))",
+          "legendFormat": "p95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(http_server_requests_seconds_bucket{job=\"adaptive-traffic-router\"}[1m])) by (le))",
+          "legendFormat": "p99"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 }
+    },
+    {
+      "id": 3,
+      "title": "Outbound RPS + Error % — per Vendor",
+      "description": "Left axis: vendor call rate (req/s). Right axis (dashed): error fraction per vendor. Rising error % against stable RPS = emulator injection. Rising error % with falling RPS = circuit-breaker pressure building.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": { "axisLabel": "Req / s" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": ".*err%" },
+            "properties": [
+              { "id": "custom.axisPlacement", "value": "right" },
+              { "id": "custom.axisLabel", "value": "Error rate" },
+              { "id": "unit", "value": "percentunit" },
+              { "id": "min", "value": 0 },
+              { "id": "custom.lineStyle", "value": { "dash": [4, 4], "fill": "dash" } }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "expr": "sum by (vendor) (rate(vendor_call_success_total[1m]) + rate(vendor_call_error_total[1m]))",
+          "legendFormat": "{{vendor}} RPS"
+        },
+        {
+          "expr": "sum by (vendor) (rate(vendor_call_error_total[1m])) / (sum by (vendor) (rate(vendor_call_success_total[1m]) + rate(vendor_call_error_total[1m])) > 0.01)",
+          "legendFormat": "{{vendor}} err%"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 }
+    },
+    {
+      "id": 4,
+      "title": "Vendor Call Latency — p95",
+      "description": "p95 latency at the router-to-vendor boundary. Watch for a rise before circuit-breaker OPEN transitions. Slow-call threshold: 80 ms (class A), 300 ms (class B).",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": {
+        "defaults": { "unit": "ms" }
+      },
+      "targets": [
+        {
+          "expr": "vendor_call_latency_ms_seconds{quantile=\"0.95\"} * 1000",
+          "legendFormat": "{{vendor}} p95"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 }
+    },
+    {
+      "id": 5,
+      "title": "Circuit Breaker State",
+      "description": "One row per CB instance. Green = CLOSED (normal). Yellow = HALF_OPEN (probing after recovery). Red = OPEN (fail-fast, all requests rejected). Color blocks show the exact moment of state transitions.",
+      "type": "state-timeline",
+      "datasource": "Prometheus",
+      "options": {
+        "mergeValues": true,
+        "showValue": "auto",
+        "alignValue": "center",
+        "rowHeight": 0.9,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1 },
+              { "color": "red", "value": 2 }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "color": "green",  "index": 0, "text": "CLOSED"    },
+                "1": { "color": "yellow", "index": 1, "text": "HALF_OPEN" },
+                "2": { "color": "red",    "index": 2, "text": "OPEN"      }
+              }
+            }
+          ]
+        }
+      },
+      "targets": [
+        {
+          "expr": "max by (name) (\n  (resilience4j_circuitbreaker_state{state=\"open\"}      * 2)\n  or\n  (resilience4j_circuitbreaker_state{state=\"half_open\"} * 1)\n  or\n  (resilience4j_circuitbreaker_state{state=\"closed\"}    * 0)\n)",
+          "legendFormat": "{{name}}"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 }
+    },
+    {
+      "id": 6,
+      "title": "Rate Limiter — Denials per (Vendor, Class)",
+      "description": "Token-bucket denial rate per (vendor, traffic class). Zero in normal operation — absence of signal is the expected state. Non-zero means admission control is actively dropping requests. Scenario 2: all four series spike as load exceeds the token budget.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "sum by (vendor, trafficClass) (rate(token_denied_total[1m]))",
+          "legendFormat": "{{vendor}}-{{trafficClass}}"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 }
+    },
+    {
+      "id": 7,
+      "title": "Bulkhead — Active Threads + Rejections",
+      "description": "Left axis: active thread count per bulkhead instance. A and B use different thread-pool sizes intentionally — they will diverge under load. Right axis (dashed): rejection rate when the pool is saturated.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "axisLabel": "Active threads" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": ".*rejected.*" },
+            "properties": [
+              { "id": "custom.axisPlacement", "value": "right" },
+              { "id": "custom.axisLabel", "value": "Rejections / s" },
+              { "id": "unit", "value": "reqps" },
+              { "id": "min", "value": 0 },
+              { "id": "custom.lineStyle", "value": { "dash": [4, 4], "fill": "dash" } }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "expr": "resilience4j_bulkhead_active_thread_count",
+          "legendFormat": "{{name}} active"
+        },
+        {
+          "expr": "sum(rate(bulkhead_rejected_total[1m]))",
+          "legendFormat": "rejected"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 }
+    },
+    {
+      "id": 8,
+      "title": "Router Outcome Distribution",
+      "description": "Rate of each routing outcome by endpoint. SUCCESS = normal flow. RATE_LIMITED = dropped at admission (Scenario 2). CIRCUIT_BREAKER_OPEN = fail-fast after CB trip (Scenarios 3/4). VENDOR_TIMEOUT = TimeLimiter exceeded.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "sum by (endpoint, outcome) (rate(router_request_total[1m]))",
+          "legendFormat": "{{endpoint}} — {{outcome}}"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 32 }
+    },
+    {
+      "id": 9,
+      "title": "Emulator Config — Latency (ms) + Error Rate",
+      "description": "Left axis: sleep latency injected per vendor (ms). Right axis (dashed): configured error injection rate (0–1). Changes take effect immediately after POST /control/config. Correlate latency spikes with CB slow-call thresholds and error rate with CB failure-rate thresholds.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": { "axisLabel": "Latency (ms)" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": ".*err-rate.*" },
+            "properties": [
+              { "id": "custom.axisPlacement", "value": "right" },
+              { "id": "custom.axisLabel", "value": "Error rate (0–1)" },
+              { "id": "unit", "value": "percentunit" },
+              { "id": "min", "value": 0 },
+              { "id": "max", "value": 1 },
+              { "id": "custom.lineStyle", "value": { "dash": [4, 4], "fill": "dash" } }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "expr": "avg by (vendor) (emulator_configured_latency_ms)",
+          "legendFormat": "{{vendor}} latency-ms"
+        },
+        {
+          "expr": "avg by (vendor) (emulator_configured_error_rate)",
+          "legendFormat": "{{vendor}} err-rate"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 32 }
+    }
+  ]
+}

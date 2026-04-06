@@ -1,0 +1,36 @@
+[
+  {
+    "httpRequest": {
+      "method": "POST",
+      "path": "/v1"
+    },
+    "httpResponse": {
+      "statusCode": 200,
+      "body": {
+        "message": "vendor-v1",
+        "valid": true
+      },
+      "delay": {
+        "timeUnit": "MILLISECONDS",
+        "value": 0
+      }
+    }
+  },
+  {
+    "httpRequest": {
+      "method": "POST",
+      "path": "/v2"
+    },
+    "httpResponse": {
+      "statusCode": 200,
+      "body": {
+        "message": "vendor-v2",
+        "valid": true
+      },
+      "delay": {
+        "timeUnit": "MILLISECONDS",
+        "value": 0
+      }
+    }
+  }
+]
