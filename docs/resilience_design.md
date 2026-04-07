@@ -274,6 +274,8 @@ Representative behaviors:
 
 ## 10. Configuration reference
 
+This section is the current runtime configuration summary for the implemented system.
+
 ### Fixed limits
 
 - `V1 = 100 RPS`
@@ -312,11 +314,60 @@ Representative behaviors:
 - `max-rps-v2 = 500`
 - `latency-threshold-ms = 200`
 
+### Adaptive decision semantics
+
+The adaptive limiter currently records these decision states in metrics/logs:
+
+- `INCREASE` -> additive increase during healthy conditions
+- `CLAMP_MAX` -> healthy logic wanted to increase, but the vendor ceiling prevented further growth
+- `STABLE` -> no rate change in steady-state `CLOSED`
+- `DECREASE` -> multiplicative decrease during stressed conditions
+- `FLOOR` -> stressed logic wanted to decrease, but `min-rps` prevented further reduction
+- `ZERO` -> traffic fully blocked due to critical health
+- `CB_OPEN` -> circuit breaker override forcing zero rate
+- `CB_HALF_OPEN` -> breaker-constrained probe behavior; probe rate is controlled by the circuit breaker rather than adaptive ramp logic
+- `RECOVERY_RESET` -> breaker-closed recovery reset back to `recovery-floor-rps`
+
+These decision states are part of the observable control behavior and should stay aligned with tests and dashboards.
+
+### Configuration hierarchy
+
+Resilience behavior is governed in this order:
+
+1. Circuit breaker configuration
+   - controls `OPEN`, `HALF_OPEN`, and `CLOSED`
+   - determines the permitted half-open probe behavior
+2. Rate-limiter configuration
+   - fixed limiter sets static vendor ceilings when adaptive limiting is disabled
+   - adaptive limiter sets min/max RPS, thresholds, and recovery-floor behavior when enabled
+3. Timeout configuration
+   - enforced through the Resilience4j `TimeLimiter`
+   - timeout outcomes are classified as `VENDOR_TIMEOUT`
+
+Circuit-breaker state always overrides adaptive rate-limiter behavior.
+
+### Configuration pitfalls
+
+- Setting `recovery-floor-rps` too high can put too much load on a vendor immediately after circuit-breaker recovery.
+- Setting `min-rps` too high reduces the adaptive limiter's ability to shed load during degradation.
+- The circuit breaker's permitted half-open calls directly determine probe traffic volume and should be tuned carefully.
+
+### Downstream vendor endpoints
+
+Configured under `router.downstream.vendors`:
+
+- Docker / default profile
+  - V1 -> `http://vendor-emulator-v1:8080`
+  - V2 -> `http://vendor-emulator-v2:8080`
+- Local profile
+  - V1 -> `http://localhost:8081`
+  - V2 -> `http://localhost:8082`
+
 ## 11. Key metrics
 
 Router metrics:
 
-- `router_request_total{endpoint, outcome}`
+- `router_request_total{endpoint, vendor, outcome}`
 - `endpoint_request_duration{endpoint}`
 - `vendor_call_success_total{vendor}`
 - `vendor_call_error_total{vendor}`
@@ -330,6 +381,7 @@ Adaptive metrics:
 - `adaptive_rate_limit_signal{vendor}`
 - `adaptive_rate_limit_current{vendor}`
 - `adaptive_rate_limit_decision{vendor}`
+- `admission_limit_current{vendor}`
 
 Emulator metrics:
 

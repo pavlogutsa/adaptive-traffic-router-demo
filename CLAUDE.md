@@ -2,30 +2,20 @@
 
 ## Project identity
 
-This repository is a **Spring Boot 3.3 / Java 21 demo** for an **adaptive traffic router** with resilience controls scoped by **vendor**.
+This repository is a Spring Boot 3.3 / Java 21 demo for an adaptive traffic router with resilience controls scoped by vendor.
 
-The router exposes two inbound endpoints:
-
-- `POST /api/route/a`
-- `POST /api/route/b`
-
-Both endpoints accept the same request envelope and route to one of two downstream vendors:
-
-- `VendorType.V1`
-- `VendorType.V2`
-
-This is not a CRUD service. It is a routing + protection demo. The important contract is:
+It is a routing and protection demo, not a CRUD service. The non-negotiable ideas are:
 
 - fail-fast admission before downstream work
-- vendor-scoped resilience (`v1`, `v2`)
-- observable routing outcomes and downstream metrics
+- vendor-scoped resilience with only `v1` and `v2`
+- routing outcomes returned in the response body
 - external vendor emulators used for fault injection and load testing
 
-## What matters most
+## What ClaudeCode must preserve
 
-### 1) Preserve the routing model
+### 1) Routing ownership
 
-The main request path is:
+The request path is:
 
 1. `RouterController`
 2. `DownstreamService`
@@ -37,7 +27,7 @@ The main request path is:
 
 Do not move routing or resilience logic into the controller.
 
-### 2) Preserve the resilience partitioning
+### 2) Vendor-only resilience partitioning
 
 Resilience instances are keyed by vendor only:
 
@@ -51,9 +41,11 @@ These keys must stay aligned across:
 - circuit breaker instances
 - bulkhead instances
 - time limiter instances
-- any tests or dashboards that reference instance names
+- metrics, tests, and dashboard queries that refer to instance names
 
-### 3) Preserve the current public API contract
+Traffic classes `A` and `B` are visible at the API and metrics layers, but they do not have separate resilience instances.
+
+### 3) Public API contract
 
 The current API contract is:
 
@@ -62,107 +54,135 @@ The current API contract is:
 - malformed JSON / enum parse failures return HTTP `400`
 - unexpected exceptions return HTTP `500`
 
-If that contract changes, update tests, docs, and dashboard descriptions together.
+If this contract changes, update tests, docs, and dashboard descriptions together.
 
-### 4) Rate limiting is admission control
+### 4) Admission control semantics
 
-`FixedRateLimiterService` is the first protection layer when adaptive limiting is disabled.
+Admission control happens before downstream execution.
 
-Current characteristics:
-
-- in-memory
-- fixed-rate
-- per vendor
-- instrumented with allow/deny counters
+- `FixedRateLimiterService` is the default implementation.
+- `AdaptiveRateLimiterService` is optional behind `router.adaptive-rate-limiter.enabled=true`.
+- There is no shadow mode when adaptive limiting is disabled.
 
 Do not move admission control after downstream execution.
 
-## Codebase structure
+### 5) Current resilience semantics
+
+- traffic classes `A` and `B` do not have separate circuit breakers, bulkheads, or time limiters
+- the main isolation boundary is the vendor
+- `v1` and `v2` both use `120ms` time limiters
+- `v1` bulkhead is `30` threads with queue `0`
+- `v2` bulkhead is `60` threads with queue `0`
+
+### 6) Adaptive decision semantics
+
+The adaptive limiter exposes these observable decision states in metrics/logs:
+
+- `INCREASE`
+- `CLAMP_MAX`
+- `STABLE`
+- `DECREASE`
+- `FLOOR`
+- `ZERO`
+- `CB_OPEN`
+- `CB_HALF_OPEN`
+- `RECOVERY_RESET`
+
+Treat these as part of the observable control behavior. If they change, update tests and dashboards together.
+
+### 7) Observable metrics contract
+
+Metrics are part of the demo contract. Preserve or improve them deliberately.
+
+Important router/emulator metrics include:
+
+- `router_request_total`
+- `endpoint_request_duration`
+- `vendor_call_success_total`
+- `vendor_call_error_total`
+- `vendor_call_latency_ms`
+- `token_allowed_total`
+- `token_denied_total`
+- `admission_limit_current`
+- `bulkhead_rejected_total`
+- `emulator_request_total`
+- `emulator_error_injected_total`
+- `emulator_configured_latency_ms`
+- `emulator_configured_error_rate`
+
+If metric names, tags, or registration change, update tests, docs, and dashboard text together.
+
+## Codebase map
 
 ### `com.example.router.api`
-
-Inbound HTTP API:
 
 - `RouterController` exposes `/api/route/a` and `/api/route/b`
 - `GlobalExceptionHandler` handles malformed input and unexpected failures
 
 ### `com.example.router.service.downstream`
 
-Core routing and downstream invocation:
-
-- `DownstreamService` = orchestration entry point
-- `DownstreamClientRouter` = vendor dispatch
-- `Vendor1Client` / `Vendor2Client` = vendor adapters
-- `DownstreamClientSupport` = shared resilience and HTTP execution
-- `DownstreamMetricsRegistry` = downstream metrics
-- `DownstreamProperties` = downstream base URLs and client settings
-- `VendorConnectivityHealthIndicator` = startup/readiness gating against the external vendor emulators
+- `DownstreamService` owns orchestration and outcome recording
+- `DownstreamClientRouter` dispatches by vendor
+- `Vendor1Client` / `Vendor2Client` are vendor adapters
+- `DownstreamClientSupport` owns shared downstream execution and exception-to-outcome mapping
+- `DownstreamMetricsRegistry` owns downstream metrics
+- `VendorConnectivityHealthIndicator` gates readiness against the external emulators
 
 ### `com.example.router.ratelimit`
 
-Admission control:
-
-- `FixedRateLimiterService` = default implementation
-- `AdaptiveRateLimiterService` = optional implementation when enabled
-- `VendorHealthAggregator`, `LatencyTracker`, `ErrorRateTracker` = adaptive inputs
+- `FixedRateLimiterService` is the default admission implementation
+- `AdaptiveRateLimiterService` is the optional AIMD admission implementation
+- `VendorHealthAggregator`, `LatencyTracker`, and `ErrorRateTracker` provide adaptive inputs
 
 ### `vendor-emulator`
 
-Separate Spring Boot module for the downstream vendor emulator:
+- separate Spring Boot module for downstream emulation
+- exposes vendor API on `POST /`
+- exposes control endpoints on `/control/config`, `/control/reset`, and `GET /control/config`
 
-- `VendorController` exposes the simulated vendor API on `POST /`
-- `ControlController` exposes `/control/config`, `/control/reset`, and `GET /control/config`
-- `EmulatorState` holds live config
-- `EmulatorMetricsRegistry` exports emulator metrics
+## Testing guidance
 
-Do not document or implement this as an embedded in-router emulator. The current repo uses an external emulator module and separate emulator services.
+Prefer targeted tests near the layer that owns the behavior:
 
-## Current resilience semantics
+- `DownstreamServiceTest` for routing/admission orchestration
+- `FixedRateLimiterServiceTest` / `AdaptiveRateLimiterServiceTest` for admission-control behavior
+- `DownstreamClientSupportTest` for timeout / circuit breaker / bulkhead / HTTP-result mapping
+- `RouterControllerTest` for HTTP-layer request/response behavior
 
-### Traffic classes
+When behavior changes, validate:
 
-Traffic classes `A` and `B` are still visible at the API and metrics layers, but they do **not** have separate circuit breakers, bulkheads, or time limiters.
+- `RoutingResult`
+- vendor selection
+- timeout/error classification
+- response body contract
+- metrics side effects where relevant
 
-### Vendor isolation
+Do not add broad integration tests when a focused test proves the behavior more clearly.
 
-The main isolation boundary is the vendor:
+## High-risk change areas
 
-- `v1` protects Vendor 1
-- `v2` protects Vendor 2
+- `DownstreamClientSupport.execute(...)`
+- timeout classification
+- bulkhead behavior
+- rate-limiter selection or placement
+- metric naming or tagging
+- request/response contract changes for `/api/route/*`
 
-### Timeouts and bulkheads
+## Safe change rules
 
-Current implementation:
+Before making significant changes:
 
-- `v1` TimeLimiter: `120ms`
-- `v2` TimeLimiter: `120ms`
-- `v1` bulkhead: `30` threads, queue `0`
-- `v2` bulkhead: `60` threads, queue `0`
+1. Identify which layer owns the change.
+2. Check whether vendor-scoped resilience keys still match config and tests.
+3. Check whether metrics and routing outcomes still match the intended contract.
+4. Prefer one behavioral change per step when possible.
 
-### Adaptive limiter
+## Repo quirks
 
-Adaptive rate limiting exists in code but is optional.
-
-- `router.adaptive-rate-limiter.enabled=false` -> fixed limiter active
-- `router.adaptive-rate-limiter.enabled=true` -> adaptive limiter active
-
-There is no shadow mode when disabled.
-
-## Rate limiter decisions
-
-The adaptive limiter currently records several decision states in metrics/logs:
-
-- `INCREASE` -> additive increase during healthy conditions
-- `CLAMP_MAX` -> healthy logic wanted to increase, but the vendor ceiling prevented further growth
-- `STABLE` -> no rate change in steady-state `CLOSED`
-- `DECREASE` -> multiplicative decrease during stressed conditions
-- `FLOOR` -> stressed logic wanted to decrease, but `min-rps` prevented further reduction
-- `ZERO` -> traffic fully blocked due to critical health
-- `CB_OPEN` -> circuit breaker override forcing zero rate
-- `CB_HALF_OPEN` -> breaker-constrained probe behavior; probe rate is controlled by the circuit breaker rather than adaptive ramp logic
-- `RECOVERY_RESET` -> breaker-closed recovery reset back to `recovery-floor-rps`
-
-These decisions are exposed through metrics and logs and should be treated as part of the observable control behavior of the system.
+- This repo is a demo, but changes should still be senior-level and coherent.
+- The repo contains macOS artifact files like `._*`; treat them as noise.
+- Do not duplicate secrets from local tooling config such as `.cursor/config.json`.
+- There is no Maven wrapper; do not assume `./mvnw` exists.
 
 ## External emulator topology
 
@@ -174,86 +194,11 @@ Docker Compose runs:
 - `prometheus`
 - `grafana`
 
-Local host profile:
+Local runs use the router profile that points to emulator instances on `localhost:8081` and `localhost:8082`.
 
-- router uses `application-local.yml`
-- emulators run separately on `localhost:8081` and `localhost:8082`
+## Canonical references
 
-## Testing guidance
-
-Prefer targeted tests near the layer that owns the behavior:
-
-- `DownstreamServiceTest` for routing/admission orchestration
-- `FixedRateLimiterServiceTest` / `AdaptiveRateLimiterServiceTest` for admission-control behavior
-- `DownstreamClientSupportTest` for timeout / circuit breaker / bulkhead / HTTP-result mapping
-- `RouterControllerTest` for HTTP-layer request/response behavior
-
-When testing behavior changes, validate:
-
-- `RoutingResult`
-- vendor selection
-- timeout/error classification
-- response body contract
-- metrics side effects where relevant
-
-Do not add broad integration tests when a focused unit test proves the behavior more clearly.
-
-## Observability guidance
-
-Metrics are part of the demo contract. Preserve or improve them deliberately.
-
-Current important metrics include:
-
-- `router_request_total`
-- `endpoint_request_duration`
-- `vendor_call_success_total`
-- `vendor_call_error_total`
-- `vendor_call_latency_ms`
-- `token_allowed_total`
-- `token_denied_total`
-- `bulkhead_rejected_total`
-- `emulator_request_total`
-- `emulator_error_injected_total`
-- `emulator_configured_latency_ms`
-- `emulator_configured_error_rate`
-
-If you change names, tags, or registration, update docs/tests/dashboard text together.
-
-## Important constraints and quirks
-
-- This repo is a demo, but changes should still be senior-level and coherent.
-- The repo contains macOS artifact files like `._*`; treat them as noise.
-- There is sensitive-looking local tooling config in `.cursor/config.json`; do not duplicate secrets in docs or examples.
-- The repo has no Maven wrapper; do not assume `./mvnw` exists.
-
-## Safe change rules
-
-Before making significant changes:
-
-1. Identify which layer owns the change.
-2. Check whether vendor-scoped resilience keys still match config and tests.
-3. Check whether metrics and routing outcomes still match the intended contract.
-4. Prefer one behavioral change per step when possible.
-
-Higher-risk areas in this repo:
-
-- `DownstreamClientSupport.execute(...)`
-- timeout classification
-- bulkhead behavior
-- rate-limiter selection or placement
-- metric naming or tagging
-- request/response contract changes for `/api/route/*`
-
-## Useful local commands
-
-Assuming local Maven and Docker are installed:
-
-```bash
-docker compose up -d
-mvn package
-mvn spring-boot:run
-mvn test
-mvn gatling:test
-```
-
-Because this repo currently has no Maven wrapper, do not assume `./mvnw` exists.
+- [`README.md`](README.md) -> human-facing project overview, API contract, run/test instructions, metrics
+- [`docs/resilience_design.md`](docs/resilience_design.md) -> deep resilience behavior and configuration reference
+- [`docs/testing.md`](docs/testing.md) -> test coverage, Gatling, and signal interpretation
+- [`docs/vendor-emulator-design.md`](docs/vendor-emulator-design.md) -> emulator module and control plane

@@ -68,38 +68,15 @@ That is intentional: routing failures are domain outcomes, not transport-level f
 
 Reports are written to `target/gatling/`.
 
-## Running the load stack
+Stack startup commands live in [`README.md`](../README.md). This document focuses on test execution, emulator control, and result interpretation.
 
-### Docker Compose
+## Current Gatling scenarios
 
-Start the full stack:
-
-```bash
-docker compose up -d --build
-```
-
-This starts:
-
-- `routing-service`
-- `vendor-emulator-v1`
-- `vendor-emulator-v2`
-- `prometheus`
-- `grafana`
-
-### Local host profile
-
-Start the emulators in separate terminals:
-
-```bash
-mvn spring-boot:run -pl vendor-emulator -Dspring-boot.run.jvmArguments="-DVENDOR_NAME=V1"
-mvn spring-boot:run -pl vendor-emulator -Dspring-boot.run.jvmArguments="-DVENDOR_NAME=V2 -Dserver.port=8082"
-```
-
-Then start the router with the local profile:
-
-```bash
-mvn spring-boot:run -Dspring-boot.run.profiles=local
-```
+- `Scenario1HappyPathSimulation` -> healthy baseline
+- `Scenario2RateLimitOverloadSimulation` -> overload handled by admission control
+- `Scenario3LatencyDegradationSimulation` -> latency-driven timeout and circuit-breaker lifecycle
+- `Scenario4ErrorRateSpikeSimulation` -> error-driven circuit-breaker lifecycle
+- `Scenario5VendorIsolationSimulation` -> one vendor fails while the other stays healthy
 
 ## Emulator control endpoints
 
@@ -135,7 +112,8 @@ When analyzing Gatling runs or Prometheus data, inspect these signals together:
 | `bulkhead_rejected_total` | local capacity exhaustion, not vendor health by itself |
 | `vendor_call_latency_ms` | downstream slowness that increases hold time |
 | `token_denied_total` | admission-control pressure |
-| `router_request_total{endpoint, outcome}` | caller-visible routing result mix |
+| `router_request_total{endpoint, vendor, outcome}` | caller-visible routing result mix |
+| `admission_limit_current{vendor}` | current effective admission ceiling per vendor |
 
 Important interpretation rule:
 
@@ -160,6 +138,13 @@ Those are different signals and should not be conflated.
 - circuit breaker may open once the sliding window crosses threshold
 - outbound RPS to the degraded vendor collapses while the breaker is open
 - unaffected vendor traffic remains steady
+
+### Admission-control overload
+
+- incoming traffic rises above the configured vendor admission ceiling
+- `RATE_LIMITED` dominates shed traffic while `CIRCUIT_BREAKER_OPEN` and `BULKHEAD_FULL` stay near zero
+- bulkhead active threads remain healthy because rejected traffic never reaches downstream execution
+- `admission_limit_current{vendor}` approximates the current throughput ceiling under the active limiter
 
 ## Non-goals
 
