@@ -9,6 +9,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -143,7 +144,11 @@ class RouterControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(badVendor))
             .andExpect(status().isBadRequest())
-            .andExpect(jsonPath("$.error").value("Invalid request body"));
+            .andExpect(jsonPath("$.type").value("urn:adaptive-traffic-router:error:router_invalid_request"))
+            .andExpect(jsonPath("$.title").value("Bad Request"))
+            .andExpect(jsonPath("$.detail").value("Invalid request body"))
+            .andExpect(jsonPath("$.errorCode").value("ROUTER_INVALID_REQUEST"))
+            .andExpect(jsonPath("$.status").value(400));
     }
 
     @Test
@@ -152,7 +157,96 @@ class RouterControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("not-json"))
             .andExpect(status().isBadRequest())
-            .andExpect(jsonPath("$.error").value("Invalid request body"));
+            .andExpect(jsonPath("$.type").value("urn:adaptive-traffic-router:error:router_invalid_request"))
+            .andExpect(jsonPath("$.title").value("Bad Request"))
+            .andExpect(jsonPath("$.detail").value("Invalid request body"))
+            .andExpect(jsonPath("$.errorCode").value("ROUTER_INVALID_REQUEST"))
+            .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void routeA_missingVendor_returns400ProblemDetail() throws Exception {
+        String bodyMissingVendor = """
+            {"payload":{"user":"u"},"headers":{}}
+            """;
+
+        mockMvc.perform(post("/api/route/a")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bodyMissingVendor))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.type").value("urn:adaptive-traffic-router:error:router_validation_failed"))
+            .andExpect(jsonPath("$.title").value("Bad Request"))
+            .andExpect(jsonPath("$.detail").value("Request validation failed"))
+            .andExpect(jsonPath("$.errorCode").value("ROUTER_VALIDATION_FAILED"))
+            .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void routeA_nullPayload_returns400ProblemDetail() throws Exception {
+        String bodyWithNullPayload = """
+            {"vendor":"V1","payload":null,"headers":{}}
+            """;
+
+        mockMvc.perform(post("/api/route/a")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bodyWithNullPayload))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.type").value("urn:adaptive-traffic-router:error:router_validation_failed"))
+            .andExpect(jsonPath("$.title").value("Bad Request"))
+            .andExpect(jsonPath("$.detail").value("Request validation failed"))
+            .andExpect(jsonPath("$.errorCode").value("ROUTER_VALIDATION_FAILED"))
+            .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void routeA_nullHeaders_returns400ProblemDetail() throws Exception {
+        String bodyWithNullHeaders = """
+            {"vendor":"V1","payload":{"user":"u"},"headers":null}
+            """;
+
+        mockMvc.perform(post("/api/route/a")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bodyWithNullHeaders))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.type").value("urn:adaptive-traffic-router:error:router_validation_failed"))
+            .andExpect(jsonPath("$.title").value("Bad Request"))
+            .andExpect(jsonPath("$.detail").value("Request validation failed"))
+            .andExpect(jsonPath("$.errorCode").value("ROUTER_VALIDATION_FAILED"))
+            .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void routeA_emptyHeaders_areAllowed() throws Exception {
+        String bodyWithEmptyHeaders = """
+            {"vendor":"V1","payload":{"user":"u"},"headers":{}}
+            """;
+
+        when(downstreamService.route(eq(ServiceType.A), any(RoutingRequest.class)))
+            .thenReturn(new DownstreamResponse(RoutingResult.OK, Map.of("message", "ok")));
+
+        mockMvc.perform(post("/api/route/a")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bodyWithEmptyHeaders))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.outcome").value("OK"));
+    }
+
+    @Test
+    void routeA_unexpectedFailure_returns500ProblemDetailWithoutLeakingMessage() throws Exception {
+        when(downstreamService.route(eq(ServiceType.A), any(RoutingRequest.class)))
+            .thenThrow(new IllegalStateException("database password is broken"));
+
+        mockMvc.perform(post("/api/route/a")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_BODY))
+            .andExpect(status().isInternalServerError())
+            .andExpect(jsonPath("$.type").value("urn:adaptive-traffic-router:error:router_internal_error"))
+            .andExpect(jsonPath("$.title").value("Internal Server Error"))
+            .andExpect(jsonPath("$.detail").value("Unexpected internal error"))
+            .andExpect(jsonPath("$.errorCode").value("ROUTER_INTERNAL_ERROR"))
+            .andExpect(jsonPath("$.status").value(500));
+
+        Mockito.verify(downstreamService).route(eq(ServiceType.A), any(RoutingRequest.class));
     }
 
     @Test

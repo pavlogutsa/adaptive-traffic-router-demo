@@ -6,6 +6,7 @@ import com.example.router.model.ServiceType;
 import com.example.router.model.VendorType;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import io.netty.channel.ConnectTimeoutException;
 import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.bulkhead.ThreadPoolBulkhead;
 import io.github.resilience4j.bulkhead.ThreadPoolBulkheadConfig;
@@ -25,9 +26,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.netty.internal.shaded.reactor.pool.PoolAcquireTimeoutException;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -79,20 +82,20 @@ class DownstreamClientSupportTest {
         when(bulkhead.submit(any(Callable.class))).thenThrow(bulkheadFull);
 
         ThreadPoolBulkheadRegistry bulkheadRegistry = mock(ThreadPoolBulkheadRegistry.class);
-        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(bulkhead);
+        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey())).thenReturn(bulkhead);
 
-        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(ServiceType.A), CircuitBreakerConfig.custom()
+        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(), CircuitBreakerConfig.custom()
             .slidingWindowSize(10)
             .failureRateThreshold(50)
             .build());
         CircuitBreakerRegistry circuitBreakerRegistry = mock(CircuitBreakerRegistry.class);
-        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(circuitBreaker);
+        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey())).thenReturn(circuitBreaker);
 
         TimeLimiter timeLimiter = TimeLimiter.of(TimeLimiterConfig.custom()
             .timeoutDuration(Duration.ofSeconds(5))
             .build());
         TimeLimiterRegistry timeLimiterRegistry = mock(TimeLimiterRegistry.class);
-        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(timeLimiter);
+        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey())).thenReturn(timeLimiter);
 
         WebClient webClient = WebClient.builder().baseUrl("http://localhost:" + wmPort()).build();
         var clientSupport = new TestDownstreamClientSupport(
@@ -127,20 +130,20 @@ class DownstreamClientSupportTest {
         when(bulkhead.submit(any(Callable.class))).thenThrow(bulkheadFull);
 
         ThreadPoolBulkheadRegistry bulkheadRegistry = mock(ThreadPoolBulkheadRegistry.class);
-        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(bulkhead);
+        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey())).thenReturn(bulkhead);
 
-        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(ServiceType.A), CircuitBreakerConfig.custom()
+        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(), CircuitBreakerConfig.custom()
             .slidingWindowSize(10)
             .failureRateThreshold(50)
             .build());
         CircuitBreakerRegistry circuitBreakerRegistry = mock(CircuitBreakerRegistry.class);
-        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(circuitBreaker);
+        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey())).thenReturn(circuitBreaker);
 
         TimeLimiter timeLimiter = TimeLimiter.of(TimeLimiterConfig.custom()
             .timeoutDuration(Duration.ofSeconds(5))
             .build());
         TimeLimiterRegistry timeLimiterRegistry = mock(TimeLimiterRegistry.class);
-        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(timeLimiter);
+        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey())).thenReturn(timeLimiter);
 
         WebClient webClient = WebClient.builder().baseUrl("http://localhost:" + wmPort()).build();
         var clientSupport = new TestDownstreamClientSupport(
@@ -164,29 +167,29 @@ class DownstreamClientSupportTest {
 
     @Test
     void execute_circuitBreakerOpen_returnsCircuitBreakerOpen() {
-        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(ServiceType.A), CircuitBreakerConfig.custom()
+        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(), CircuitBreakerConfig.custom()
             .slidingWindowSize(10)
             .failureRateThreshold(50)
             .build());
         circuitBreaker.transitionToOpenState();
         assertThat(circuitBreaker.getState()).isEqualTo(io.github.resilience4j.circuitbreaker.CircuitBreaker.State.OPEN);
 
-        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(ServiceType.A), ThreadPoolBulkheadConfig.custom()
+        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(), ThreadPoolBulkheadConfig.custom()
             .coreThreadPoolSize(4)
             .maxThreadPoolSize(4)
             .queueCapacity(10)
             .build());
         ThreadPoolBulkheadRegistry bulkheadRegistry = mock(ThreadPoolBulkheadRegistry.class);
-        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(bulkhead);
+        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey())).thenReturn(bulkhead);
 
         CircuitBreakerRegistry circuitBreakerRegistry = mock(CircuitBreakerRegistry.class);
-        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(circuitBreaker);
+        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey())).thenReturn(circuitBreaker);
 
         TimeLimiter timeLimiter = TimeLimiter.of(TimeLimiterConfig.custom()
             .timeoutDuration(Duration.ofSeconds(5))
             .build());
         TimeLimiterRegistry timeLimiterRegistry = mock(TimeLimiterRegistry.class);
-        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(timeLimiter);
+        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey())).thenReturn(timeLimiter);
 
         WebClient webClient = WebClient.builder().baseUrl("http://localhost:" + wmPort()).build();
         var clientSupport = new TestDownstreamClientSupport(
@@ -214,26 +217,26 @@ class DownstreamClientSupportTest {
                 .withBody("{\"ok\":true}")
                 .withFixedDelay(1000)));
 
-        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(ServiceType.A), CircuitBreakerConfig.custom()
+        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(), CircuitBreakerConfig.custom()
             .slidingWindowSize(10)
             .failureRateThreshold(50)
             .build());
         CircuitBreakerRegistry circuitBreakerRegistry = mock(CircuitBreakerRegistry.class);
-        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(circuitBreaker);
+        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey())).thenReturn(circuitBreaker);
 
-        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(ServiceType.A), ThreadPoolBulkheadConfig.custom()
+        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(), ThreadPoolBulkheadConfig.custom()
             .coreThreadPoolSize(4)
             .maxThreadPoolSize(4)
             .queueCapacity(10)
             .build());
         ThreadPoolBulkheadRegistry bulkheadRegistry = mock(ThreadPoolBulkheadRegistry.class);
-        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(bulkhead);
+        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey())).thenReturn(bulkhead);
 
         TimeLimiter timeLimiter = TimeLimiter.of(TimeLimiterConfig.custom()
             .timeoutDuration(Duration.ofMillis(50))
             .build());
         TimeLimiterRegistry timeLimiterRegistry = mock(TimeLimiterRegistry.class);
-        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(timeLimiter);
+        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey())).thenReturn(timeLimiter);
 
         WebClient webClient = WebClient.builder()
             .baseUrl("http://localhost:" + wmPort())
@@ -244,8 +247,21 @@ class DownstreamClientSupportTest {
 
         var response = clientSupport.executeForTest(ServiceType.A, Map.of("k", "v"));
 
-        // Netty responseTimeout may surface before/after TimeLimiter; both are bounded-latency failures.
-        assertThat(response.getRoutingResult()).isIn(RoutingResult.VENDOR_TIMEOUT, RoutingResult.VENDOR_ERROR);
+        assertThat(response.getRoutingResult()).isEqualTo(RoutingResult.VENDOR_TIMEOUT);
+        assertThat(response.getResponseBody()).containsEntry("error", "Vendor timeout");
+    }
+
+    @Test
+    void isTimeoutCause_recognizesConnectTimeout() {
+        assertThat(DownstreamClientSupport.isTimeoutCause(new ConnectTimeoutException("connect timed out"))).isTrue();
+        assertThat(DownstreamClientSupport.isTimeoutCause(
+                new ExecutionException(new ConnectTimeoutException("connect timed out")))).isTrue();
+    }
+
+    @Test
+    void isTimeoutCause_recognizesPoolAcquireTimeout() {
+        assertThat(DownstreamClientSupport.isTimeoutCause(
+                new PoolAcquireTimeoutException(Duration.ofMillis(50)))).isTrue();
     }
 
     @Test
@@ -256,28 +272,28 @@ class DownstreamClientSupportTest {
                 .withHeader("Content-Type", "application/json")
                 .withBody("{\"error\":\"internal\"}")));
 
-        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(ServiceType.A), CircuitBreakerConfig.custom()
+        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(), CircuitBreakerConfig.custom()
             .slidingWindowSize(10)
             .failureRateThreshold(50)
             .build());
         long failedBefore = circuitBreaker.getMetrics().getNumberOfFailedCalls();
 
         CircuitBreakerRegistry circuitBreakerRegistry = mock(CircuitBreakerRegistry.class);
-        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(circuitBreaker);
+        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey())).thenReturn(circuitBreaker);
 
-        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(ServiceType.A), ThreadPoolBulkheadConfig.custom()
+        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(), ThreadPoolBulkheadConfig.custom()
             .coreThreadPoolSize(4)
             .maxThreadPoolSize(4)
             .queueCapacity(10)
             .build());
         ThreadPoolBulkheadRegistry bulkheadRegistry = mock(ThreadPoolBulkheadRegistry.class);
-        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(bulkhead);
+        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey())).thenReturn(bulkhead);
 
         TimeLimiter timeLimiter = TimeLimiter.of(TimeLimiterConfig.custom()
             .timeoutDuration(Duration.ofSeconds(5))
             .build());
         TimeLimiterRegistry timeLimiterRegistry = mock(TimeLimiterRegistry.class);
-        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(timeLimiter);
+        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey())).thenReturn(timeLimiter);
 
         WebClient webClient = WebClient.builder()
             .baseUrl("http://localhost:" + wmPort())
@@ -301,26 +317,26 @@ class DownstreamClientSupportTest {
                 .withHeader("Content-Type", "application/json")
                 .withBody("{\"detail\":\"missing\"}")));
 
-        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(ServiceType.A), CircuitBreakerConfig.custom()
+        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(), CircuitBreakerConfig.custom()
             .slidingWindowSize(10)
             .failureRateThreshold(50)
             .build());
         CircuitBreakerRegistry circuitBreakerRegistry = mock(CircuitBreakerRegistry.class);
-        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(circuitBreaker);
+        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey())).thenReturn(circuitBreaker);
 
-        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(ServiceType.A), ThreadPoolBulkheadConfig.custom()
+        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(), ThreadPoolBulkheadConfig.custom()
             .coreThreadPoolSize(4)
             .maxThreadPoolSize(4)
             .queueCapacity(10)
             .build());
         ThreadPoolBulkheadRegistry bulkheadRegistry = mock(ThreadPoolBulkheadRegistry.class);
-        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(bulkhead);
+        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey())).thenReturn(bulkhead);
 
         TimeLimiter timeLimiter = TimeLimiter.of(TimeLimiterConfig.custom()
             .timeoutDuration(Duration.ofSeconds(5))
             .build());
         TimeLimiterRegistry timeLimiterRegistry = mock(TimeLimiterRegistry.class);
-        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(timeLimiter);
+        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey())).thenReturn(timeLimiter);
 
         WebClient webClient = WebClient.builder()
             .baseUrl("http://localhost:" + wmPort())
@@ -343,26 +359,26 @@ class DownstreamClientSupportTest {
                 .withHeader("Content-Type", "application/json")
                 .withBody("{\"retryAfter\":30}")));
 
-        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(ServiceType.A), CircuitBreakerConfig.custom()
+        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(), CircuitBreakerConfig.custom()
             .slidingWindowSize(10)
             .failureRateThreshold(50)
             .build());
         CircuitBreakerRegistry circuitBreakerRegistry = mock(CircuitBreakerRegistry.class);
-        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(circuitBreaker);
+        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey())).thenReturn(circuitBreaker);
 
-        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(ServiceType.A), ThreadPoolBulkheadConfig.custom()
+        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(), ThreadPoolBulkheadConfig.custom()
             .coreThreadPoolSize(4)
             .maxThreadPoolSize(4)
             .queueCapacity(10)
             .build());
         ThreadPoolBulkheadRegistry bulkheadRegistry = mock(ThreadPoolBulkheadRegistry.class);
-        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(bulkhead);
+        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey())).thenReturn(bulkhead);
 
         TimeLimiter timeLimiter = TimeLimiter.of(TimeLimiterConfig.custom()
             .timeoutDuration(Duration.ofSeconds(5))
             .build());
         TimeLimiterRegistry timeLimiterRegistry = mock(TimeLimiterRegistry.class);
-        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(timeLimiter);
+        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey())).thenReturn(timeLimiter);
 
         WebClient webClient = WebClient.builder()
             .baseUrl("http://localhost:" + wmPort())
@@ -385,26 +401,26 @@ class DownstreamClientSupportTest {
                 .withHeader("Content-Type", "application/json")
                 .withBody("{\"error\":\"internal\"}")));
 
-        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(ServiceType.A), CircuitBreakerConfig.custom()
+        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(), CircuitBreakerConfig.custom()
             .slidingWindowSize(10)
             .failureRateThreshold(50)
             .build());
         CircuitBreakerRegistry circuitBreakerRegistry = mock(CircuitBreakerRegistry.class);
-        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(circuitBreaker);
+        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey())).thenReturn(circuitBreaker);
 
-        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(ServiceType.A), ThreadPoolBulkheadConfig.custom()
+        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(), ThreadPoolBulkheadConfig.custom()
             .coreThreadPoolSize(4)
             .maxThreadPoolSize(4)
             .queueCapacity(10)
             .build());
         ThreadPoolBulkheadRegistry bulkheadRegistry = mock(ThreadPoolBulkheadRegistry.class);
-        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(bulkhead);
+        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey())).thenReturn(bulkhead);
 
         TimeLimiter timeLimiter = TimeLimiter.of(TimeLimiterConfig.custom()
             .timeoutDuration(Duration.ofSeconds(5))
             .build());
         TimeLimiterRegistry timeLimiterRegistry = mock(TimeLimiterRegistry.class);
-        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(timeLimiter);
+        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey())).thenReturn(timeLimiter);
 
         WebClient webClient = WebClient.builder()
             .baseUrl("http://localhost:" + wmPort())
@@ -427,26 +443,26 @@ class DownstreamClientSupportTest {
                 .withHeader("Content-Type", "application/json")
                 .withBody("{\"message\":\"vendor-v1\",\"valid\":true}")));
 
-        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(ServiceType.A), CircuitBreakerConfig.custom()
+        CircuitBreaker circuitBreaker = CircuitBreaker.of(VendorType.V1.resilienceKey(), CircuitBreakerConfig.custom()
             .slidingWindowSize(10)
             .failureRateThreshold(50)
             .build());
         CircuitBreakerRegistry circuitBreakerRegistry = mock(CircuitBreakerRegistry.class);
-        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(circuitBreaker);
+        when(circuitBreakerRegistry.circuitBreaker(VendorType.V1.resilienceKey())).thenReturn(circuitBreaker);
 
-        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(ServiceType.A), ThreadPoolBulkheadConfig.custom()
+        ThreadPoolBulkhead bulkhead = ThreadPoolBulkhead.of(VendorType.V1.resilienceKey(), ThreadPoolBulkheadConfig.custom()
             .coreThreadPoolSize(4)
             .maxThreadPoolSize(4)
             .queueCapacity(10)
             .build());
         ThreadPoolBulkheadRegistry bulkheadRegistry = mock(ThreadPoolBulkheadRegistry.class);
-        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(bulkhead);
+        when(bulkheadRegistry.bulkhead(VendorType.V1.resilienceKey())).thenReturn(bulkhead);
 
         TimeLimiter timeLimiter = TimeLimiter.of(TimeLimiterConfig.custom()
             .timeoutDuration(Duration.ofSeconds(5))
             .build());
         TimeLimiterRegistry timeLimiterRegistry = mock(TimeLimiterRegistry.class);
-        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey(ServiceType.A))).thenReturn(timeLimiter);
+        when(timeLimiterRegistry.timeLimiter(VendorType.V1.resilienceKey())).thenReturn(timeLimiter);
 
         WebClient webClient = WebClient.builder()
             .baseUrl("http://localhost:" + wmPort())

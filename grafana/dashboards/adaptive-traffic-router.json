@@ -2,12 +2,12 @@
   "uid": "adaptive-traffic-router",
   "title": "Adaptive Traffic Router",
   "schemaVersion": 37,
-  "version": 2,
+  "version": 5,
   "panels": [
     {
       "id": 1,
-      "title": "Incoming RPS — by Traffic Class",
-      "description": "Request arrival rate split by traffic class. A = latency-sensitive, B = best-effort. Expect roughly equal split in balanced scenarios.",
+      "title": "Incoming RPS \u2014 by Traffic Class",
+      "description": "Request arrival rate split by traffic class. A = latency-critical, B = latency-critical (equal priority). Expect roughly equal split in balanced scenarios.",
       "type": "timeseries",
       "datasource": "Prometheus",
       "targets": [
@@ -16,16 +16,23 @@
           "legendFormat": "{{endpoint}}"
         }
       ],
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 }
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      }
     },
     {
       "id": 2,
-      "title": "Incoming Latency — p50 / p95 / p99",
+      "title": "Incoming Latency \u2014 p50 / p95 / p99",
       "description": "End-to-end latency seen by callers at the router boundary. p95 and p99 spikes indicate overload, circuit-breaker delay, or slow-call accumulation.",
       "type": "timeseries",
       "datasource": "Prometheus",
       "fieldConfig": {
-        "defaults": { "unit": "s" }
+        "defaults": {
+          "unit": "s"
+        }
       },
       "targets": [
         {
@@ -41,28 +48,59 @@
           "legendFormat": "p99"
         }
       ],
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 }
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      }
     },
     {
       "id": 3,
-      "title": "Outbound RPS + Error % — per Vendor",
-      "description": "Left axis: vendor call rate (req/s). Right axis (dashed): error fraction per vendor. Rising error % against stable RPS = emulator injection. Rising error % with falling RPS = circuit-breaker pressure building.",
+      "title": "Outbound RPS + Error % \u2014 per Vendor",
+      "description": "Broad vendor overview with smooth 1-minute windows. Left axis: executed vendor call rate (req/s). Right axis (dashed): vendor error fraction. Use the focused v1 causality panels below when you need to distinguish live emulator failure from circuit-breaker-open traffic blocking.",
       "type": "timeseries",
       "datasource": "Prometheus",
       "fieldConfig": {
         "defaults": {
           "unit": "reqps",
-          "custom": { "axisLabel": "Req / s" }
+          "custom": {
+            "axisLabel": "Req / s"
+          }
         },
         "overrides": [
           {
-            "matcher": { "id": "byRegexp", "options": ".*err%" },
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*err%"
+            },
             "properties": [
-              { "id": "custom.axisPlacement", "value": "right" },
-              { "id": "custom.axisLabel", "value": "Error rate" },
-              { "id": "unit", "value": "percentunit" },
-              { "id": "min", "value": 0 },
-              { "id": "custom.lineStyle", "value": { "dash": [4, 4], "fill": "dash" } }
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "Error rate"
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    4,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
             ]
           }
         ]
@@ -77,16 +115,23 @@
           "legendFormat": "{{vendor}} err%"
         }
       ],
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 }
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      }
     },
     {
       "id": 4,
-      "title": "Vendor Call Latency — p95",
-      "description": "p95 latency at the router-to-vendor boundary. Watch for a rise before circuit-breaker OPEN transitions. Slow-call threshold: 80 ms (class A), 300 ms (class B).",
+      "title": "Vendor Call Latency \u2014 p95",
+      "description": "p95 latency at the router-to-vendor boundary. Watch for a rise before circuit-breaker OPEN transitions. Slow-call threshold: 80ms (both classes).",
       "type": "timeseries",
       "datasource": "Prometheus",
       "fieldConfig": {
-        "defaults": { "unit": "ms" }
+        "defaults": {
+          "unit": "ms"
+        }
       },
       "targets": [
         {
@@ -94,12 +139,17 @@
           "legendFormat": "{{vendor}} p95"
         }
       ],
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 }
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      }
     },
     {
       "id": 5,
       "title": "Circuit Breaker State",
-      "description": "One row per CB instance. Green = CLOSED (normal). Yellow = HALF_OPEN (probing after recovery). Red = OPEN (fail-fast, all requests rejected). Color blocks show the exact moment of state transitions.",
+      "description": "One row per CB instance. Green = CLOSED (normal). Yellow = HALF_OPEN (probing after recovery). Red = OPEN (fail-fast, all requests rejected). Use this together with the focused v1 causality panels to see whether errors disappeared because the emulator recovered or because the breaker opened and blocked traffic.",
       "type": "state-timeline",
       "datasource": "Prometheus",
       "options": {
@@ -114,22 +164,45 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "green", "value": null },
-              { "color": "yellow", "value": 1 },
-              { "color": "red", "value": 2 }
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
             ]
           },
           "mappings": [
             {
               "type": "value",
               "options": {
-                "0": { "color": "green",  "index": 0, "text": "CLOSED"    },
-                "1": { "color": "yellow", "index": 1, "text": "HALF_OPEN" },
-                "2": { "color": "red",    "index": 2, "text": "OPEN"      }
+                "0": {
+                  "color": "green",
+                  "index": 0,
+                  "text": "CLOSED"
+                },
+                "1": {
+                  "color": "yellow",
+                  "index": 1,
+                  "text": "HALF_OPEN"
+                },
+                "2": {
+                  "color": "red",
+                  "index": 2,
+                  "text": "OPEN"
+                }
               }
             }
           ]
@@ -141,42 +214,138 @@
           "legendFormat": "{{name}}"
         }
       ],
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 }
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      }
     },
     {
       "id": 6,
-      "title": "Rate Limiter — Denials per (Vendor, Class)",
-      "description": "Token-bucket denial rate per (vendor, traffic class). Zero in normal operation — absence of signal is the expected state. Non-zero means admission control is actively dropping requests. Scenario 2: all four series spike as load exceeds the token budget.",
+      "title": "Traffic Accounting \u2014 Forwarded vs Shed",
+      "description": "Source-of-truth router traffic accounting from router_request_total{outcome=...}. Incoming = all router outcomes. Forwarded = requests that reached a downstream vendor (OK, VENDOR_TIMEOUT, VENDOR_ERROR). Shed = router-level rejections that did not reach a vendor (RATE_LIMITED, CIRCUIT_BREAKER_OPEN, BULKHEAD_FULL). Use this as the top-line accounting view, then read the overload attribution panels to see which protection layer caused the shed traffic.",
       "type": "timeseries",
       "datasource": "Prometheus",
       "targets": [
         {
-          "expr": "sum by (vendor, trafficClass) (rate(token_denied_total[1m]))",
-          "legendFormat": "{{vendor}}-{{trafficClass}}"
+          "expr": "sum(rate(router_request_total[1m]))",
+          "legendFormat": "incoming"
+        },
+        {
+          "expr": "sum(rate(router_request_total{outcome=~\"OK|VENDOR_TIMEOUT|VENDOR_ERROR\"}[1m]))",
+          "legendFormat": "forwarded"
+        },
+        {
+          "expr": "sum(rate(router_request_total{outcome=~\"RATE_LIMITED|CIRCUIT_BREAKER_OPEN|BULKHEAD_FULL\"}[1m]))",
+          "legendFormat": "shed"
+        },
+        {
+          "expr": "sum(rate(router_request_total{outcome=~\"RATE_LIMITED|CIRCUIT_BREAKER_OPEN|BULKHEAD_FULL\"}[1m])) / clamp_min(sum(rate(router_request_total[1m])), 0.001)",
+          "legendFormat": "shed%"
         }
       ],
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 }
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "axisLabel": "Req / s"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*shed%"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "Shed percentage"
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 1
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    4,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "id": 7,
-      "title": "Bulkhead — Active Threads + Rejections",
-      "description": "Left axis: active thread count per bulkhead instance. A and B use different thread-pool sizes intentionally — they will diverge under load. Right axis (dashed): rejection rate when the pool is saturated.",
+      "title": "Bulkhead \u2014 Active Threads + Rejections",
+      "description": "Local concurrency protection signal. Rising active threads without rejections means the bulkhead is busy but still healthy. BULKHEAD_FULL or bulkhead_rejected_total rising means overload has escaped early admission control and reached concurrency saturation.",
       "type": "timeseries",
       "datasource": "Prometheus",
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "custom": { "axisLabel": "Active threads" }
+          "custom": {
+            "axisLabel": "Active threads"
+          }
         },
         "overrides": [
           {
-            "matcher": { "id": "byRegexp", "options": ".*rejected.*" },
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*rejected.*"
+            },
             "properties": [
-              { "id": "custom.axisPlacement", "value": "right" },
-              { "id": "custom.axisLabel", "value": "Rejections / s" },
-              { "id": "unit", "value": "reqps" },
-              { "id": "min", "value": 0 },
-              { "id": "custom.lineStyle", "value": { "dash": [4, 4], "fill": "dash" } }
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "Rejections / s"
+              },
+              {
+                "id": "unit",
+                "value": "reqps"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    4,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
             ]
           }
         ]
@@ -191,43 +360,82 @@
           "legendFormat": "rejected"
         }
       ],
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 }
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 24
+      }
     },
     {
       "id": 8,
       "title": "Router Outcome Distribution",
-      "description": "Rate of each routing outcome by endpoint. SUCCESS = normal flow. RATE_LIMITED = dropped at admission (Scenario 2). CIRCUIT_BREAKER_OPEN = fail-fast after CB trip (Scenarios 3/4). VENDOR_TIMEOUT = TimeLimiter exceeded.",
+      "description": "Detailed router outcome breakdown by endpoint from the same source-of-truth router_request_total metric used for traffic accounting. Use this panel to explain which domain outcomes make up forwarded vs shed traffic. All routing outcomes are returned in HTTP 200 responses.",
       "type": "timeseries",
       "datasource": "Prometheus",
       "targets": [
         {
           "expr": "sum by (endpoint, outcome) (rate(router_request_total[1m]))",
-          "legendFormat": "{{endpoint}} — {{outcome}}"
+          "legendFormat": "{{endpoint}} \u2014 {{outcome}}"
         }
       ],
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 32 }
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 32
+      }
     },
     {
       "id": 9,
-      "title": "Emulator Config — Latency (ms) + Error Rate",
-      "description": "Left axis: sleep latency injected per vendor (ms). Right axis (dashed): configured error injection rate (0–1). Changes take effect immediately after POST /control/config. Correlate latency spikes with CB slow-call thresholds and error rate with CB failure-rate thresholds.",
+      "title": "Emulator Config \u2014 Latency (ms) + Error Rate",
+      "description": "Source-of-truth emulator fault injection. Left axis: configured sleep latency per vendor (ms). Right axis (dashed): configured error injection rate (0-1). Correlate this with executed outbound traffic, router CB-open outcomes, and breaker state to distinguish live vendor failure from blocked traffic.",
       "type": "timeseries",
       "datasource": "Prometheus",
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
-          "custom": { "axisLabel": "Latency (ms)" }
+          "custom": {
+            "axisLabel": "Latency (ms)"
+          }
         },
         "overrides": [
           {
-            "matcher": { "id": "byRegexp", "options": ".*err-rate.*" },
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*err-rate.*"
+            },
             "properties": [
-              { "id": "custom.axisPlacement", "value": "right" },
-              { "id": "custom.axisLabel", "value": "Error rate (0–1)" },
-              { "id": "unit", "value": "percentunit" },
-              { "id": "min", "value": 0 },
-              { "id": "max", "value": 1 },
-              { "id": "custom.lineStyle", "value": { "dash": [4, 4], "fill": "dash" } }
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "Error rate (0\u20131)"
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 1
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    4,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
             ]
           }
         ]
@@ -242,7 +450,625 @@
           "legendFormat": "{{vendor}} err-rate"
         }
       ],
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 32 }
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 32
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Vendor Health Signal \u2014 per Vendor",
+      "description": "AIMD health score 0.0=degraded 1.0=healthy. Computed from p95 latency and error rate over the last 100 calls per vendor. Drops during fault injection; recovers when vendor stabilises. Used as the adaptive rate limiter's control input.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 40
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.5
+              },
+              {
+                "color": "green",
+                "value": 0.85
+              }
+            ]
+          },
+          "custom": {
+            "lineWidth": 2
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "expr": "adaptive_rate_limit_signal",
+          "legendFormat": "{{vendor}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Adaptive Rate Limiter \u2014 Current Rate (RPS)",
+      "description": "Current rate the adaptive limiter has set per vendor. This metric is emitted only when adaptive admission control is enabled. Compare with the static fixed limits: V1=100, V2=200.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 56
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "lineWidth": 2
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "expr": "adaptive_rate_limit_current",
+          "legendFormat": "adaptive {{vendor}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Adaptive Rate Limiter \u2014 Decision",
+      "description": "Last control-loop decision per vendor. Encoding: 4=RECOVERY_RESET, 3=CB_HALF_OPEN, 2=CLAMP_MAX, 1=INCREASE, 0=STABLE, -1=DECREASE, -2=ZERO, -3=FLOOR, -4=CB_OPEN. This distinguishes steady-state control from circuit-breaker overrides and clamp/floor edge cases.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 56
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "expr": "adaptive_rate_limit_decision",
+          "legendFormat": "{{vendor}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Limiter Token Rejections (internal signal)",
+      "description": "Internal admission-control signal from token_denied_total. Compare this with RATE_LIMITED outcome rate in the overload attribution panels. When limiter denials rise while bulkhead and circuit-breaker signals stay quiet, the limiter is shedding early and protecting the rest of the stack.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "sum by (vendor) (rate(token_denied_total[1m]))",
+          "legendFormat": "{{vendor}}"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 80
+      }
+    },
+    {
+      "id": 14,
+      "title": "Vendor v1 \u2014 Executed vs CB-Blocked vs Errors",
+      "description": "Focused v1 causality view using shorter 30-second windows. If emulator error rate is high and executed calls plus vendor errors remain non-zero, the vendor is still failing live. If emulator error rate stays high but executed calls collapse while CB-open rejections rise, errors disappeared because the breaker opened and blocked traffic, not because the emulator recovered.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "axisLabel": "Req / s"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*err-rate.*"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "Emulator error rate"
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 1
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    4,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(vendor_call_success_total{vendor=\"V1\"}[30s]) + rate(vendor_call_error_total{vendor=\"V1\"}[30s]))",
+          "legendFormat": "v1 executed rps"
+        },
+        {
+          "expr": "sum(rate(vendor_call_error_total{vendor=\"V1\"}[30s]))",
+          "legendFormat": "v1 vendor error rps"
+        },
+        {
+          "expr": "sum(rate(router_request_total{vendor=\"V1\", outcome=\"CIRCUIT_BREAKER_OPEN\"}[30s]))",
+          "legendFormat": "v1 cb-open rejected rps"
+        },
+        {
+          "expr": "avg(emulator_configured_error_rate{vendor=\"V1\"})",
+          "legendFormat": "v1 emulator err-rate"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 64
+      }
+    },
+    {
+      "id": 15,
+      "title": "Vendor v1 \u2014 Executed vs Timeouts vs CB-Blocked",
+      "description": "Focused v1 latency-failure view using shorter 30-second windows. Rising emulator latency with executed traffic still flowing and VENDOR_TIMEOUT outcomes rising means the vendor is still being exercised. If executed traffic then falls while CB-open rejections rise, timeout symptoms dropped because the breaker opened and blocked traffic. When emulator latency recovers first and executed traffic resumes only after breaker closure, that is true recovery.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "axisLabel": "Req / s"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*latency.*"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "Emulator latency (ms)"
+              },
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    4,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(vendor_call_success_total{vendor=\"V1\"}[30s]) + rate(vendor_call_error_total{vendor=\"V1\"}[30s]))",
+          "legendFormat": "v1 executed rps"
+        },
+        {
+          "expr": "sum(rate(router_request_total{vendor=\"V1\", outcome=\"VENDOR_TIMEOUT\"}[30s]))",
+          "legendFormat": "v1 timeout outcome rps"
+        },
+        {
+          "expr": "sum(rate(router_request_total{vendor=\"V1\", outcome=\"CIRCUIT_BREAKER_OPEN\"}[30s]))",
+          "legendFormat": "v1 cb-open rejected rps"
+        },
+        {
+          "expr": "avg(emulator_configured_latency_ms{vendor=\"V1\"})",
+          "legendFormat": "v1 emulator latency"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 64
+      }
+    },
+    {
+      "id": 16,
+      "title": "Vendor v1 \u2014 Circuit Breaker State Focus",
+      "description": "Focused v1 state timeline. Read this alongside the two v1 causality panels: OPEN means traffic is being blocked, HALF_OPEN means only probe traffic should execute, and CLOSED means normal execution has resumed.",
+      "type": "state-timeline",
+      "datasource": "Prometheus",
+      "options": {
+        "mergeValues": true,
+        "showValue": "auto",
+        "alignValue": "center",
+        "rowHeight": 0.9,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "color": "green",
+                  "index": 0,
+                  "text": "CLOSED"
+                },
+                "1": {
+                  "color": "yellow",
+                  "index": 1,
+                  "text": "HALF_OPEN"
+                },
+                "2": {
+                  "color": "red",
+                  "index": 2,
+                  "text": "OPEN"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "targets": [
+        {
+          "expr": "max by (name) ((resilience4j_circuitbreaker_state{name=\"v1\", state=\"open\"} * 2) or (resilience4j_circuitbreaker_state{name=\"v1\", state=\"half_open\"} * 1) or (resilience4j_circuitbreaker_state{name=\"v1\", state=\"closed\"} * 0))",
+          "legendFormat": "{{name}}"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 80
+      }
+    },
+    {
+      "id": 17,
+      "title": "Shedding Attribution \u2014 By Outcome",
+      "description": "Breaks shed and failure traffic into domain outcomes using smooth 1-minute windows. In Scenario 2, RATE_LIMITED should dominate while BULKHEAD_FULL and CIRCUIT_BREAKER_OPEN stay near zero, showing clean early shedding by admission control. If BULKHEAD_FULL rises, overload reached local concurrency saturation. If CIRCUIT_BREAKER_OPEN rises, overload has cascaded into dependency protection.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "axisLabel": "Req / s"
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(router_request_total{outcome=\"RATE_LIMITED\"}[1m]))",
+          "legendFormat": "RATE_LIMITED"
+        },
+        {
+          "expr": "sum(rate(router_request_total{outcome=\"BULKHEAD_FULL\"}[1m]))",
+          "legendFormat": "BULKHEAD_FULL"
+        },
+        {
+          "expr": "sum(rate(router_request_total{outcome=\"CIRCUIT_BREAKER_OPEN\"}[1m]))",
+          "legendFormat": "CIRCUIT_BREAKER_OPEN"
+        },
+        {
+          "expr": "sum(rate(router_request_total{outcome=\"VENDOR_TIMEOUT\"}[1m]))",
+          "legendFormat": "VENDOR_TIMEOUT"
+        },
+        {
+          "expr": "sum(rate(router_request_total{outcome=\"VENDOR_ERROR\"}[1m]))",
+          "legendFormat": "VENDOR_ERROR"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 40
+      }
+    },
+    {
+      "id": 18,
+      "title": "Capacity Envelope \u2014 Incoming vs Forwarded vs Admission Ceiling",
+      "description": "Top-level overload envelope with smooth 1-minute windows. Incoming shows offered load. Forwarded shows actual downstream work. The admission ceiling is the current sum of per-vendor admission limits and approximates the configured throughput ceiling under the active limiter mode. If forwarded flattens near the ceiling while RATE_LIMITED rises and bulkhead stays healthy, the limiter is doing the work early.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "axisLabel": "Req / s"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*shed%.*"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "Shed percentage"
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 1
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    4,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(router_request_total[1m]))",
+          "legendFormat": "incoming"
+        },
+        {
+          "expr": "sum(rate(router_request_total{outcome=~\"OK|VENDOR_TIMEOUT|VENDOR_ERROR\"}[1m]))",
+          "legendFormat": "forwarded"
+        },
+        {
+          "expr": "sum(admission_limit_current)",
+          "legendFormat": "admission ceiling"
+        },
+        {
+          "expr": "sum(rate(router_request_total{outcome=~\"RATE_LIMITED|CIRCUIT_BREAKER_OPEN|BULKHEAD_FULL\"}[1m])) / clamp_min(sum(rate(router_request_total[1m])), 0.001)",
+          "legendFormat": "shed%"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 40
+      }
+    },
+    {
+      "id": 19,
+      "title": "Protection Layers Under Load",
+      "description": "Focused overload attribution view with shorter 30-second windows. RATE_LIMITED tracks caller-visible early shedding. Token denials show the internal limiter cause. Bulkhead active threads and rejections show whether overload reached concurrency saturation. CB-open outcomes show whether dependency protection activated under load. Read all lines together to see which layer is actually governing overload.",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "axisLabel": "Req / s"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*active threads.*"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "Active threads"
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "min",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(router_request_total{outcome=\"RATE_LIMITED\"}[30s]))",
+          "legendFormat": "RATE_LIMITED rps"
+        },
+        {
+          "expr": "sum(rate(token_denied_total[30s]))",
+          "legendFormat": "token denied rps"
+        },
+        {
+          "expr": "sum(rate(router_request_total{outcome=\"BULKHEAD_FULL\"}[30s]))",
+          "legendFormat": "BULKHEAD_FULL rps"
+        },
+        {
+          "expr": "sum(rate(router_request_total{outcome=\"CIRCUIT_BREAKER_OPEN\"}[30s]))",
+          "legendFormat": "CB_OPEN rps"
+        },
+        {
+          "expr": "sum(resilience4j_bulkhead_active_thread_count)",
+          "legendFormat": "bulkhead active threads"
+        },
+        {
+          "expr": "sum(rate(bulkhead_rejected_total[30s]))",
+          "legendFormat": "bulkhead rejected rps"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 48
+      }
     }
   ]
 }

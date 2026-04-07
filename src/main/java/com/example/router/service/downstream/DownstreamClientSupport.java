@@ -3,9 +3,11 @@ package com.example.router.service.downstream;
 import com.example.router.model.ServiceType;
 import com.example.router.model.VendorType;
 import com.example.router.model.RoutingResult;
+import io.netty.channel.ConnectTimeoutException;
 import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,7 +25,9 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
+import reactor.netty.http.client.PrematureCloseException;
 import reactor.netty.http.client.HttpClientRequest;
+import io.netty.handler.timeout.ReadTimeoutException;
 
 @Slf4j
 @RequiredArgsConstructor
@@ -40,16 +44,21 @@ public class DownstreamClientSupport {
         WebClient webClient,
         Object payload
     ) {
-        String resilienceInstance = vendorType.resilienceKey(trafficClass);
+        // Resilience instances are keyed by vendor only — both traffic classes
+        // share the same CB, bulkhead, and TimeLimiter per vendor.
+        String resilienceInstance = vendorType.resilienceKey();
         CircuitBreaker circuitBreaker = circuitBreakerRegistry.circuitBreaker(resilienceInstance);
         ThreadPoolBulkhead bulkhead = bulkheadRegistry.bulkhead(resilienceInstance);
         TimeLimiter timeLimiter = timeLimiterRegistry.timeLimiter(resilienceInstance);
 
-        // Fire Netty's response timeout 20ms before the TimeLimiter deadline so Netty cancels
-        // the Mono subscription (releasing the TCP connection) before the TimeLimiter cancels
-        // the outer CompletionStage. Without this, timed-out connections stay open until the
-        // global router.downstream.timeoutMs backstop fires.
-        Duration nettyTimeout = timeLimiter.getTimeLimiterConfig().getTimeoutDuration().minusMillis(20);
+        // The TimeLimiter is the public semantic timeout boundary. Configure Netty slightly
+        // shorter only as a cleanup/backstop timeout so the HTTP client can cancel and release
+        // resources before the outer TimeLimiter completes exceptionally.
+        Duration timeLimiterTimeout = timeLimiter.getTimeLimiterConfig().getTimeoutDuration();
+        Duration candidateNettyTimeout = timeLimiterTimeout.minusMillis(20);
+        final Duration nettyTimeout = (!candidateNettyTimeout.isPositive() || candidateNettyTimeout.isZero())
+                ? timeLimiterTimeout
+                : candidateNettyTimeout;
 
         Supplier<CompletionStage<DownstreamRawResponse>> supplier = () ->
             webClient.post()
@@ -85,15 +94,15 @@ public class DownstreamClientSupport {
             return new DownstreamResponse(RoutingResult.CIRCUIT_BREAKER_OPEN, Map.<String, Object>of("error", "Circuit breaker open"));
         } catch (BulkheadFullException ex) {
             metricsRegistry.recordBulkheadRejected(vendorType, trafficClass);
-            log.warn("Bulkhead rejected: failure_type=BULKHEAD_FULL vendor={} group={} bulkhead={}",
-                vendorType, trafficClass.name(), resilienceInstance);
+            log.warn("Bulkhead rejected: failure_type=BULKHEAD_FULL vendor={} bulkhead={}",
+                vendorType, resilienceInstance);
             return new DownstreamResponse(RoutingResult.BULKHEAD_FULL, Map.<String, Object>of("error", "Queue overloaded"));
         } catch (Exception ex) {
             long latencyMs = Duration.ofNanos(System.nanoTime() - start).toMillis();
             metricsRegistry.recordError(vendorType, latencyMs);
-            // Single cause-chain walk: classify as VendorHttpException, timeout, or generic error.
-            // VendorHttpException and TimeoutException are both wrapped in ExecutionException by
-            // the CompletableFuture, so we must unwrap to identify them.
+            // Single cause-chain walk: classify as circuit-breaker rejection, vendor HTTP error,
+            // bounded timeout, or generic error. Lower-level timeout source differences are an
+            // internal detail; the public routing result stays VENDOR_TIMEOUT.
             Throwable cause = ex;
             while (cause != null) {
                 if (cause instanceof CallNotPermittedException) {
@@ -102,8 +111,8 @@ public class DownstreamClientSupport {
                 if (cause instanceof VendorHttpException vendorEx) {
                     return new DownstreamResponse(RoutingResult.VENDOR_ERROR, vendorEx.getBody());
                 }
-                if (cause instanceof TimeoutException) {
-                    return new DownstreamResponse(RoutingResult.VENDOR_TIMEOUT, Map.<String, Object>of("error", ex.getMessage()));
+                if (isTimeoutCause(cause)) {
+                    return new DownstreamResponse(RoutingResult.VENDOR_TIMEOUT, Map.<String, Object>of("error", "Vendor timeout"));
                 }
                 cause = cause.getCause();
             }
@@ -124,5 +133,15 @@ public class DownstreamClientSupport {
     }
 
     private record DownstreamRawResponse(int status, Map<String, Object> body) {
+    }
+
+    static boolean isTimeoutCause(Throwable cause) {
+        return cause instanceof TimeoutException
+                || cause instanceof ConnectTimeoutException
+                || cause instanceof ReadTimeoutException
+                // Treat premature close as a bounded transport timeout-style failure for the
+                // public routing contract rather than surfacing lower-level transport detail.
+                || cause instanceof PrematureCloseException
+                || cause instanceof ExecutionException && cause.getCause() != null && isTimeoutCause(cause.getCause());
     }
 }

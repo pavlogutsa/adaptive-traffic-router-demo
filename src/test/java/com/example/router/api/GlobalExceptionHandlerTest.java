@@ -21,7 +21,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void handleUnexpected_returns500AndErrorMessage() throws Exception {
+    void handleUnexpected_returns500ProblemDetailWithoutLeakingMessage() throws Exception {
         MockMvc mockMvc = MockMvcBuilders
             .standaloneSetup(new ThrowingController())
             .setControllerAdvice(new GlobalExceptionHandler())
@@ -29,6 +29,10 @@ class GlobalExceptionHandlerTest {
 
         mockMvc.perform(get("/probe/error"))
             .andExpect(status().isInternalServerError())
-            .andExpect(jsonPath("$.error").value("expected failure"));
+            .andExpect(jsonPath("$.type").value("urn:adaptive-traffic-router:error:router_internal_error"))
+            .andExpect(jsonPath("$.title").value("Internal Server Error"))
+            .andExpect(jsonPath("$.detail").value("Unexpected internal error"))
+            .andExpect(jsonPath("$.errorCode").value("ROUTER_INTERNAL_ERROR"))
+            .andExpect(jsonPath("$.status").value(500));
     }
 }

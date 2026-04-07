@@ -31,7 +31,7 @@ class Scenario1HappyPathSimulation extends Simulation {
       "Panel  2  Outbound RPS/Vendor  → V1 and V2 each ~30 rps (alternating feeder, A+B combined)",
       "Panel  8  Outcome Dist.        → A-OK ~40 rps and B-OK ~20 rps; no RATE_LIMITED or CB_OPEN",
       "Panel  5  Circuit Breakers     → all instances CLOSED throughout",
-      "Panel  6  Rate Limiter         → allowed tokens only, denied = 0",
+      "Panel  6  Traffic Accounting   → incoming ~= forwarded; shed = 0%",
       "Panel  9  Emulator Config      → V1 flat 20 ms, V2 flat 30 ms, 0% error rate both"
     ))
 

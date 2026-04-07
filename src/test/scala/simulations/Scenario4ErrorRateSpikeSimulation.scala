@@ -4,9 +4,9 @@ import io.gatling.core.Predef._
 import io.gatling.http.Predef._
 import scala.concurrent.duration._
 
-// CB config for v1-A and v1-B: failureRateThreshold=50%, slidingWindowSize=50,
+// CB config for shared vendor instance v1: failureRateThreshold=50%, slidingWindowSize=50,
 // waitDurationInOpenState=10s, automaticTransitionFromOpenToHalfOpenEnabled=true,
-// permittedNumberOfCallsInHalfOpenState=5 (A) / 10 (B).
+// permittedNumberOfCallsInHalfOpenState=5.
 class Scenario4ErrorRateSpikeSimulation extends Simulation {
 
   private val httpProtocol = http.baseUrl("http://localhost:8080").contentTypeHeader("application/json")
@@ -44,9 +44,9 @@ class Scenario4ErrorRateSpikeSimulation extends Simulation {
       "PHASE 2 / 3  |  30–60 s  |  V1: 20 ms 70% err  (exceeds 50% failure threshold — CB opens in ~1 s)",
       "Panel  9  Emulator Config        → V1 steps to 70% error rate; V2 unchanged at 0%",
       "Panel  3  Outbound RPS + Error % → V1 error % briefly ~70% then drops (CB protecting); V2 = 0%",
-      "Panel  5  Circuit Breakers       → v1-A and v1-B flip OPEN; v2-A and v2-B stay CLOSED",
+      "Panel  5  Circuit Breakers       → v1 flips OPEN; v2 stays CLOSED",
       "Panel  2  Outbound RPS/Vendor    → V1 outbound drops to ~0; V2 flat",
-      "Panel  8  Outcome Dist.          → A-CIRCUIT_BREAKER_OPEN and B-CIRCUIT_BREAKER_OPEN rise for V1 traffic"
+      "Panel  8  Outcome Dist.          → CIRCUIT_BREAKER_OPEN rises for both A and B requests routed to V1"
     ))
     .pause(30.seconds)
     .exec(http("phase3-v1-recovery")
@@ -56,7 +56,7 @@ class Scenario4ErrorRateSpikeSimulation extends Simulation {
     .exec(ScenarioConsole.phase(
       "PHASE 3 / 3  |  60–120 s  |  V1: 20 ms 0% err  (recovery — next HALF_OPEN probes will succeed)",
       "Panel  9  Emulator Config        → V1 steps back to 0% error rate",
-      "Panel  5  Circuit Breakers       → v1-A and v1-B: HALF_OPEN → probes succeed → CLOSED",
+      "Panel  5  Circuit Breakers       → v1: HALF_OPEN → probes succeed → CLOSED",
       "Panel  2  Outbound RPS/Vendor    → V1 traffic climbs back; V2 unchanged",
       "Panel  8  Outcome Dist.          → CB_OPEN outcomes collapse; A-OK and B-OK recover"
     ))

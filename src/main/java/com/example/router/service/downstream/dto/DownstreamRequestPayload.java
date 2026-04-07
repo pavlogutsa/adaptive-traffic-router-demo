@@ -8,7 +8,7 @@ import lombok.NoArgsConstructor;
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-public class DownstreamBRequest {
+public class DownstreamRequestPayload {
     private Map<String, Object> payload;
     private Map<String, String> headers;
 }

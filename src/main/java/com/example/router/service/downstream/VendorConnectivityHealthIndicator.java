@@ -56,13 +56,13 @@ public class VendorConnectivityHealthIndicator implements HealthIndicator {
         boolean allUp = true;
 
         for (VendorType vendor : VendorType.values()) {
-            DownstreamProperties.VendorConfig config = properties.getVendors().get(vendor);
+            DownstreamProperties.VendorConfig config = properties.vendor(vendor);
             if (config == null) {
                 vendorStatus.put(vendor, "NO_CONFIG");
                 allUp = false;
                 continue;
             }
-            String url = config.getBaseUrl() + "/actuator/health";
+            String url = config.baseUrl() + "/actuator/health";
             try {
                 webClientBuilder.build()
                         .get()

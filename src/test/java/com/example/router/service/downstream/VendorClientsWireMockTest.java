@@ -26,6 +26,7 @@ import java.util.concurrent.ScheduledExecutorService;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -33,7 +34,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Wiring tests for {@link Vendor1Client} / {@link Vendor2Client}: resilience keys, base URL, and request DTO JSON shape.
+ * Wiring tests for {@link Vendor1Client} / {@link Vendor2Client}: resilience keys, base URL, and shared request JSON shape.
  */
 class VendorClientsWireMockTest {
 
@@ -56,7 +57,7 @@ class VendorClientsWireMockTest {
     }
 
     @Test
-    void vendor1Client_postsDownstreamARequestJsonAndUsesResilienceKeyPrefix() throws Exception {
+    void vendor1Client_postsSharedRequestJsonAndUsesResilienceKeyPrefix() throws Exception {
         wireMockServer.stubFor(post(urlEqualTo("/"))
             .willReturn(aResponse()
                 .withStatus(200)
@@ -88,13 +89,24 @@ class VendorClientsWireMockTest {
         assertThat(response.getResponseBody()).containsEntry("ok", true);
 
         wireMockServer.verify(1, postRequestedFor(urlEqualTo("/"))
+            .withRequestBody(equalToJson("""
+                {
+                  "payload": {
+                    "user": "u1",
+                    "amount": 5
+                  },
+                  "headers": {
+                    "x-trace": "abc"
+                  }
+                }
+                """))
             .withRequestBody(matchingJsonPath("$.payload.user", equalTo("u1")))
             .withRequestBody(matchingJsonPath("$.payload.amount", equalTo("5")))
             .withRequestBody(matchingJsonPath("$.headers['x-trace']", equalTo("abc"))));
     }
 
     @Test
-    void vendor2Client_postsDownstreamBRequestJson() throws Exception {
+    void vendor2Client_postsSharedRequestJson() throws Exception {
         wireMockServer.stubFor(post(urlEqualTo("/"))
             .willReturn(aResponse()
                 .withStatus(200)
@@ -128,19 +140,15 @@ class VendorClientsWireMockTest {
             .withRequestBody(matchingJsonPath("$.payload.ref", equalTo("r9")))
             .withRequestBody(matchingJsonPath("$.headers.source", equalTo("test"))));
 
-        assertThat(VendorType.V2.resilienceKey(ServiceType.B)).isEqualTo("v2-B");
+        assertThat(VendorType.V2.resilienceKey()).isEqualTo("v2");
     }
 
     private static DownstreamProperties vendorProps(String baseUrlForBoth) {
-        var props = new DownstreamProperties();
         Map<VendorType, DownstreamProperties.VendorConfig> vendors = new EnumMap<>(VendorType.class);
         for (VendorType v : VendorType.values()) {
-            DownstreamProperties.VendorConfig c = new DownstreamProperties.VendorConfig();
-            c.setBaseUrl(baseUrlForBoth);
-            vendors.put(v, c);
+            vendors.put(v, new DownstreamProperties.VendorConfig(baseUrlForBoth));
         }
-        props.setVendors(vendors);
-        return props;
+        return new DownstreamProperties(200, 200, vendors);
     }
 
     private ResilienceStack resilienceStack() {
@@ -159,18 +167,16 @@ class VendorClientsWireMockTest {
             .build();
 
         for (VendorType v : VendorType.values()) {
-            for (ServiceType s : ServiceType.values()) {
-                String key = v.resilienceKey(s);
-                cbReg.circuitBreaker(key, cbConfig);
-                bhReg.bulkhead(key, ThreadPoolBulkheadConfig.custom()
-                    .coreThreadPoolSize(8)
-                    .maxThreadPoolSize(8)
-                    .queueCapacity(50)
-                    .build());
-                tlReg.timeLimiter(key, TimeLimiterConfig.custom()
-                    .timeoutDuration(Duration.ofSeconds(5))
-                    .build());
-            }
+            String key = v.resilienceKey();
+            cbReg.circuitBreaker(key, cbConfig);
+            bhReg.bulkhead(key, ThreadPoolBulkheadConfig.custom()
+                .coreThreadPoolSize(8)
+                .maxThreadPoolSize(8)
+                .queueCapacity(50)
+                .build());
+            tlReg.timeLimiter(key, TimeLimiterConfig.custom()
+                .timeoutDuration(Duration.ofSeconds(5))
+                .build());
         }
         return new ResilienceStack(metrics, cbReg, bhReg, tlReg);
     }

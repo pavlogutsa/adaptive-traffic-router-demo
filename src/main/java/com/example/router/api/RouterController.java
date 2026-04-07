@@ -8,6 +8,7 @@ import com.example.router.service.downstream.DownstreamService;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import jakarta.annotation.PostConstruct;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -34,12 +35,12 @@ public class RouterController {
     }
 
     @PostMapping("/route/a")
-    public RoutingResponse routeA(@RequestBody RoutingRequest request) {
+    public RoutingResponse routeA(@Valid @RequestBody RoutingRequest request) {
         return timerA.record(() -> new RoutingResponse(downstreamService.route(ServiceType.A, request)));
     }
 
     @PostMapping("/route/b")
-    public RoutingResponse routeB(@RequestBody RoutingRequest request) {
+    public RoutingResponse routeB(@Valid @RequestBody RoutingRequest request) {
         return timerB.record(() -> new RoutingResponse(downstreamService.route(ServiceType.B, request)));
     }
 }

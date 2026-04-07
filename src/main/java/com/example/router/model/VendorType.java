@@ -4,13 +4,14 @@ public enum VendorType {
     V1("v1"),
     V2("v2");
 
-    public final String resiliencePrefix;
+    private final String resiliencePrefix;
 
     VendorType(String resiliencePrefix) {
         this.resiliencePrefix = resiliencePrefix;
     }
 
-    public String resilienceKey(ServiceType trafficClass) {
-        return resiliencePrefix + "-" + trafficClass.name();
+    /** Resilience instance key — keyed by vendor only (e.g. "v1", "v2"). */
+    public String resilienceKey() {
+        return resiliencePrefix;
     }
 }

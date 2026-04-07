@@ -4,7 +4,7 @@ server:
     threads:
       # Each in-flight request holds one Tomcat thread AND one bulkhead thread simultaneously
       # (see DownstreamClientSupport — the blocking .get() pattern causes a thread double-spend).
-      # max must be >= 2x total bulkhead threads (v1-A:24 + v2-A:48 + v1-B:6 + v2-B:12 = 90).
+      # max must be >= 2x total bulkhead threads (v1:30 + v2:60 = 90).
       max: 200
 
 management:
@@ -28,7 +28,6 @@ management:
 
 router:
   downstream:
-    timeoutMs: 500
     connectTimeoutMs: 200
     maxConnections: 200
     vendors:
@@ -36,18 +35,29 @@ router:
         baseUrl: http://vendor-emulator-v1:8080
       V2:
         baseUrl: http://vendor-emulator-v2:8080
+  adaptive-rate-limiter:
+    # Set enabled=true to switch admission control from the fixed token-bucket
+    # to the AIMD adaptive rate limiter. Set enabled=false (default) to keep
+    # the fixed limiter active. When disabled, adaptive admission control is
+    # not active and only the vendor health signal metric remains available.
+    enabled: false
+    feedback-interval-ms: 500       # control loop tick (ms)
+    additive-increment-rps: 2       # RPS added per healthy tick (additive increase)
+    decrease-factor: 0.6            # rate multiplier when vendor stressed (multiplicative decrease)
+    healthy-threshold: 0.85         # health score above which rates increase
+    stressed-threshold: 0.50        # health score below which rates decrease
+    recovery-floor-rps: 5           # RPS to ramp from after CB closes
+    min-rps: 5                      # vendor rate never throttled below this (CB OPEN overrides)
+    max-rps-v1: 500                 # V1 rate ceiling (matches max endpoint inbound load)
+    max-rps-v2: 500                 # V2 rate ceiling (matches max endpoint inbound load)
+    latency-threshold-ms: 200       # p95 at or above this contributes 0 to latency health score
+
   rate-limiter:
     rps:
-      # V1 total capacity: 100 rps. V2 total capacity: 200 rps (double V1).
-      # 80% of each vendor's budget is reserved for A (latency-critical, stable demand).
-      # 20% is reserved for B (best-effort) — enough for normal B load but capped so
-      # B bursts cannot consume A's reserved vendor capacity.
-      V1:
-        A: 80
-        B: 20
-      V2:
-        A: 160
-        B: 40
+      # Per-vendor capacity ceiling. Both traffic classes (A and B) draw from the
+      # same vendor bucket — no priority split since both classes have equal QoS targets.
+      V1: 100
+      V2: 200
 
 resilience4j:
   circuitbreaker:
@@ -56,7 +66,7 @@ resilience4j:
         record-exceptions:
           - com.example.router.service.downstream.VendorHttpException
     instances:
-      v1-A:
+      v1:
         slidingWindowSize: 50
         failureRateThreshold: 50
         # Open if >50% of calls take >80ms (2/3 of the 120ms TimeLimiter budget).
@@ -66,7 +76,7 @@ resilience4j:
         # Auto-probe after 10s even if no traffic arrives (prevents stuck-OPEN on caller backoff).
         automaticTransitionFromOpenToHalfOpenEnabled: true
         permittedNumberOfCallsInHalfOpenState: 5
-      v2-A:
+      v2:
         slidingWindowSize: 50
         failureRateThreshold: 50
         slowCallDurationThreshold: 80ms
@@ -74,18 +84,6 @@ resilience4j:
         waitDurationInOpenState: 10s
         automaticTransitionFromOpenToHalfOpenEnabled: true
         permittedNumberOfCallsInHalfOpenState: 5
-      v1-B:
-        slidingWindowSize: 50
-        failureRateThreshold: 50
-        waitDurationInOpenState: 10s
-        automaticTransitionFromOpenToHalfOpenEnabled: true
-        permittedNumberOfCallsInHalfOpenState: 10
-      v2-B:
-        slidingWindowSize: 50
-        failureRateThreshold: 50
-        waitDurationInOpenState: 10s
-        automaticTransitionFromOpenToHalfOpenEnabled: true
-        permittedNumberOfCallsInHalfOpenState: 10
   thread-pool-bulkhead:
     # NOTE: Bulkhead concurrency does not represent total service concurrency by itself.
     # Each in-flight downstream call also holds one inbound Tomcat request-processing thread
@@ -93,32 +91,20 @@ resilience4j:
     # Bulkhead threads and Tomcat threads are consumed in parallel — not in sequence.
     # The effective downstream concurrency ceiling is:
     #   min(available_tomcat_threads, sum_of_relevant_bulkhead_threads)
-    # Current total: v1-A(24) + v2-A(48) + v1-B(6) + v2-B(12) = 90 bulkhead threads.
+    # Current total: v1(30) + v2(60) = 90 bulkhead threads.
     # Tomcat max is 200, giving headroom for the >=2x thread spend per in-flight call.
     instances:
-      v1-A:
-        coreThreadPoolSize: 24
-        maxThreadPoolSize: 24
-        queueCapacity: 0   # A = latency-critical, fail immediately if all threads busy
-      v2-A:
-        coreThreadPoolSize: 48
-        maxThreadPoolSize: 48
-        queueCapacity: 0   # A = latency-critical, fail immediately if all threads busy
-      v1-B:
-        coreThreadPoolSize: 6
-        maxThreadPoolSize: 6
-        queueCapacity: 100  # B = best-effort, absorb bursts with a bounded queue
-      v2-B:
-        coreThreadPoolSize: 12
-        maxThreadPoolSize: 12
-        queueCapacity: 200  # B = best-effort, absorb bursts with a bounded queue
+      v1:
+        coreThreadPoolSize: 30
+        maxThreadPoolSize: 30
+        queueCapacity: 0   # fail immediately if all threads busy — both classes are latency-critical
+      v2:
+        coreThreadPoolSize: 60
+        maxThreadPoolSize: 60
+        queueCapacity: 0   # fail immediately if all threads busy
   timelimiter:
     instances:
-      v1-A:
+      v1:
         timeoutDuration: 120ms
-      v2-A:
+      v2:
         timeoutDuration: 120ms
-      v1-B:
-        timeoutDuration: 300ms
-      v2-B:
-        timeoutDuration: 300ms
